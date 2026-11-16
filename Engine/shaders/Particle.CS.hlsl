@@ -183,6 +183,31 @@ float GetSnowGroundY(uint index, float x, float W, float H)
     return min(surfaceY + depth, H - 3.0f);
 }
 
+// サイバーパンクパーティクルの層判定 (0:遠景ネオンオーブ・走査光, 1:デジタルコードレイン, 2:サイバーHUDレティクル)
+uint GetCyberLayer(uint index)
+{
+    float r = float(index) / max(float(gCSConstant.activeCount), 1.0f);
+    if (r < 0.14f)
+        return 0u;
+    if (r < 0.72f)
+        return 1u;
+    return 2u;
+}
+
+// サイバーパンク用のネオンカラー生成（シアン・マゼンタ・サイバーライム・エレクトリックゴールド）
+float3 GetCyberNeonColor(uint index, float r)
+{
+    if (index % 11u == 0u)
+    {
+        return float3(0.15f, 1.00f, 0.58f);
+    }
+    if (index % 17u == 0u)
+    {
+        return float3(1.00f, 0.88f, 0.18f);
+    }
+    return (r < 0.52f) ? gCSConstant.colorA.rgb : gCSConstant.colorB.rgb;
+}
+
 // マウスによる気流干渉
 void ApplyMouse(inout ParticleForGPU p, float swirl, bool aerodynamic)
 {
@@ -565,6 +590,95 @@ void ApplySnowAuroraAndDiamondDust(inout ParticleForGPU p, uint index, uint laye
     }
 }
 
+// スペースキー押下中の電脳ブラックホール（次元収束渦）演出（モード5:サイバーパンク）
+void ApplyCyberBlackHole(inout ParticleForGPU p, uint index, uint layer)
+{
+    float dt = gCSConstant.deltaTime;
+    float t = gCSConstant.time;
+    float W = gCSConstant.screenW;
+    float H = gCSConstant.screenH;
+    float grainSeed = FixedRand(index, 9);
+
+    // 収束コアの中心位置（マウスが画面内ならカーソル位置、画面外なら画面中央）
+    float2 coreCenter = (gCSConstant.mouseX > -5000.0f)
+        ? float2(clamp(gCSConstant.mouseX, 100.0f, W - 100.0f), clamp(gCSConstant.mouseY, 100.0f, H - 100.0f))
+        : float2(W * 0.5f, H * 0.5f);
+
+    p.velocity.z = 2.0f; // 2.0 = ブラックホール収束中フラグ
+    p.currentTime = p.lifeTime * 0.5f;
+
+    // 中心の多重回転サイバーリング（全体の約2%を事象の地平面スキャナーとして固定回転させる）
+    if (index % 48u == 0u)
+    {
+        uint ringSlot = (index / 48u) % 6u;
+        float pulse = 0.85f + 0.18f * sin(t * 8.0f + float(ringSlot) * 1.4f);
+        float ringDiam = lerp(95.0f, 440.0f, float(ringSlot) / 5.0f) * pulse;
+        p.position.xy = coreCenter;
+        p.velocity.xy = float2(0.0f, 0.0f);
+        p.scale = float3(ringDiam, ringDiam, 0.92f);
+        p.color.rgb = (ringSlot % 2u == 0u) ? gCSConstant.colorA.rgb : gCSConstant.colorB.rgb;
+        p.position.z = ((ringSlot % 2u == 0u) ? 1.0f : -1.0f) * (2.5f + float(ringSlot) * 0.8f);
+        p.pad = 15.0f + grainSeed * 0.45f; // 15.x: サイバーワープリングシェーダー
+        return;
+    }
+
+    // 中心のプラズマ事象の地平面コア（層0の一部を中心核にする）
+    if (layer == 0u && (index % 3u == 0u))
+    {
+        float ang = t * 5.5f + FixedRand(index, 71) * 6.283185f;
+        float orbitR = lerp(8.0f, 52.0f, FixedRand(index, 72)) * (0.85f + 0.25f * sin(t * 11.0f + float(index % 31u)));
+        p.position.xy = coreCenter + float2(cos(ang), sin(ang)) * orbitR;
+        p.velocity.xy = float2(-sin(ang), cos(ang)) * 180.0f;
+        float coreS = lerp(22.0f, 56.0f, FixedRand(index, 73));
+        p.scale = float3(coreS, coreS, 0.82f);
+        p.color.rgb = lerp(GetCyberNeonColor(index, FixedRand(index, 3)), float3(1.0f, 1.0f, 1.0f), 0.45f);
+        p.pad = 12.0f + grainSeed * 0.45f; // 12.x: ネオンコアシェーダー
+        return;
+    }
+
+    // 全データ粒＆HUDレティクルが螺旋軌道を描いて中心コアへ高速吸引される
+    float2 toCore = coreCenter - p.position.xy;
+    float dist = length(toCore);
+
+    // 中心に吸い込まれたら画面外周から再ワープして無限に収束し続ける
+    if (dist < 26.0f)
+    {
+        float spawnAng = Rand(index, 74) * 6.283185f;
+        float spawnDist = max(W, H) * lerp(0.55f, 0.78f, Rand(index, 75));
+        p.position.xy = coreCenter + float2(cos(spawnAng), sin(spawnAng)) * spawnDist;
+        toCore = coreCenter - p.position.xy;
+        dist = length(toCore);
+        p.color.rgb = GetCyberNeonColor(index, Rand(index, 3));
+    }
+
+    float2 radialDir = toCore / max(dist, 0.001f);
+    float2 tangentDir = float2(-radialDir.y, radialDir.x); // 反時計回りの強い回転
+
+    // 中心に近いほど角速度と吸引速度が急上昇する
+    float proximity = saturate(1.0f - dist / (max(W, H) * 0.75f));
+    float pullSpeed = lerp(280.0f, 1180.0f, proximity * proximity) * lerp(0.8f, 1.3f, FixedRand(index, 76));
+    float swirlSpeed = lerp(340.0f, 920.0f, proximity) * lerp(0.85f, 1.25f, FixedRand(index, 77));
+
+    float2 targetVel = radialDir * pullSpeed + tangentDir * swirlSpeed;
+    p.velocity.xy += (targetVel - p.velocity.xy) * 7.5f * dt;
+    p.position.xy += p.velocity.xy * dt;
+
+    // 吸引されるデータ粒は速度ベクトル方向に引き伸ばしてワープ感を演出
+    if (layer == 1u)
+    {
+        float spd = length(p.velocity.xy);
+        float w = lerp(2.5f, 5.0f, FixedRand(index, 78));
+        p.scale = float3(w, clamp(spd * 0.055f, 18.0f, 75.0f), 0.94f);
+        p.pad = 13.0f + grainSeed * 0.45f; // 13.x: デジタルストリークシェーダー
+    }
+    else if (layer == 2u)
+    {
+        float s = lerp(12.0f, 24.0f, FixedRand(index, 78)) * lerp(1.1f, 0.55f, proximity);
+        p.scale = float3(s, s, 0.95f);
+        p.pad = 14.0f + grainSeed * 0.45f; // 14.x: サイバーHUDレティクルシェーダー
+    }
+}
+
 // 粒の(再)生成。座標は画面ピクセル(左上原点)。
 // scale.z = 基準アルファ, position.z = 粒ごとの固有値, velocity.z = 堆積状態(0:飛翔 / 1:堆積)
 void Emit(inout ParticleForGPU p, uint index, bool fill)
@@ -716,7 +830,7 @@ void Emit(inout ParticleForGPU p, uint index, bool fill)
             p.pad = 3.0f + grainSeed * 0.45f;
         }
     }
-    else // mode 4: 雪景色 (遠景ボケ雪・舞い落ちる雪の結晶＆綿雪・銀世界の積雪)
+    else if (gCSConstant.mode == 4) // mode 4: 雪景色 (遠景ボケ雪・舞い落ちる雪の結晶＆綿雪・銀世界の積雪)
     {
         uint layer = GetSnowLayer(index);
         float size = lerp(gCSConstant.sizeMin, gCSConstant.sizeMax, Rand(index, 1));
@@ -760,6 +874,49 @@ void Emit(inout ParticleForGPU p, uint index, bool fill)
             float depthShade = lerp(1.02f, 0.80f, FixedRand(index, 51));
             p.color.rgb = lerp(float3(0.82f, 0.91f, 1.0f), float3(1.0f, 1.0f, 1.0f), 0.55f) * depthShade;
             p.pad = 9.0f + grainSeed * 0.45f;
+        }
+    }
+    else // mode 5: サイバーパンク (遠景ネオンオーブ・デジタルコードレイン・サイバーHUDレティクル)
+    {
+        uint layer = GetCyberLayer(index);
+        float size = lerp(gCSConstant.sizeMin, gCSConstant.sizeMax, Rand(index, 1));
+        float3 neonCol = GetCyberNeonColor(index, Rand(index, 3));
+
+        if (layer == 0u)
+        {
+            // 層0: 遠景を横切る都市のネオンオーブ＆走査スキャン光
+            bool isScanBeam = (index % 3u == 0u);
+            float s = lerp(28.0f, 68.0f, Rand(index, 1));
+            float dirSign = (index % 2u == 0u) ? 1.0f : -1.0f;
+            p.position.xy = float2(fill ? rx * (W + 240.0f) - 120.0f : (dirSign > 0.0f ? -s * 2.0f : W + s * 2.0f), ry * H);
+            p.velocity = float3((gCSConstant.wind * 0.5f + (isScanBeam ? 120.0f : 32.0f)) * dirSign, (Rand(index, 7) - 0.5f) * 16.0f, 0.0f);
+            p.scale = isScanBeam ? float3(s * 2.8f, s * 0.32f, col.a * 0.30f) : float3(s, s, col.a * 0.25f);
+            p.color.rgb = neonCol;
+            p.pad = 12.0f + grainSeed * 0.45f; // 12.x: ネオンオーブ・走査光シェーダー
+        }
+        else if (layer == 1u)
+        {
+            // 層1: 地面に積もらず降り注ぐデジタルコードレイン（ビット発光列）
+            float codeW = lerp(3.0f, 6.5f, Rand(index, 1));
+            float codeH = lerp(32.0f, 96.0f, Rand(index, 7)) * gCSConstant.stretch;
+            float fallSpeed = speed * lerp(0.85f, 1.95f, Rand(index, 8));
+            p.position.xy = float2(rx * W, fill ? ry * H : -codeH * 1.2f);
+            p.velocity = float3(gCSConstant.wind * 0.35f, fallSpeed, 0.0f);
+            p.scale = float3(codeW, codeH, col.a * 0.92f);
+            p.position.z = fallSpeed; // 基準落下速度
+            p.color.rgb = neonCol;
+            p.pad = 13.0f + grainSeed * 0.45f; // 13.x: デジタルコードレインシェーダー
+        }
+        else
+        {
+            // 層2: 空中を浮遊するサイバーHUDレティクル（照準ターゲット）
+            float s = size * lerp(1.10f, 1.85f, Rand(index, 1));
+            p.position.xy = float2(rx * (W + 140.0f) - 70.0f, ry * H);
+            p.velocity = float3(gCSConstant.wind * 0.6f + (Rand(index, 7) - 0.5f) * 38.0f, (Rand(index, 8) - 0.5f) * 38.0f, 0.0f);
+            p.scale = float3(s, s, col.a * 0.90f);
+            p.position.z = (Rand(index, 10) - 0.5f) * 0.8f; // 初期角度
+            p.color.rgb = neonCol;
+            p.pad = 14.0f + grainSeed * 0.45f; // 14.x: サイバーHUDレティクルシェーダー
         }
     }
 }
@@ -1006,71 +1163,131 @@ bool Step(inout ParticleForGPU p, uint index)
         return false;
     }
 
-    // mode 4: 雪景色 (pad 8:雪の結晶 / 9:綿雪・積雪 / 10:ダイヤモンドダスト / 11:オーロラ)
-    uint snowLayer = GetSnowLayer(index);
-    bool isAuroraSpecial = gCSConstant.tornado > 0.5f;
-
-    // スペースキー押下中: オーロラ降臨＆無重力ダイヤモンドダスト演出
-    if (isAuroraSpecial)
+    if (gCSConstant.mode == 4)
     {
-        ApplySnowAuroraAndDiamondDust(p, index, snowLayer);
-        if (p.pad < 10.5f)
+        // mode 4: 雪景色 (pad 8:雪の結晶 / 9:綿雪・積雪 / 10:ダイヤモンドダスト / 11:オーロラ)
+        uint snowLayer = GetSnowLayer(index);
+        bool isAuroraSpecial = gCSConstant.tornado > 0.5f;
+
+        // スペースキー押下中: オーロラ降臨＆無重力ダイヤモンドダスト演出
+        if (isAuroraSpecial)
         {
-            p.position.xy += p.velocity.xy * dt;
-            return p.position.y < -120.0f || p.position.x < -250.0f || p.position.x > W + 250.0f;
-        }
-        return false;
-    }
-
-    // スペースキーを離した直後のオーロラ・ダイヤモンドダストは通常の雪へ戻す
-    if (p.pad >= 9.5f)
-    {
-        return true;
-    }
-
-    // 地面に積もった雪の処理
-    if (p.velocity.z > 0.5f)
-    {
-        ApplyMouseToSettledSnow(p, index);
-        if (p.velocity.z > 0.5f)
-        {
-            p.currentTime -= dt * 0.78f;
+            ApplySnowAuroraAndDiamondDust(p, index, snowLayer);
+            if (p.pad < 10.5f)
+            {
+                p.position.xy += p.velocity.xy * dt;
+                return p.position.y < -120.0f || p.position.x < -250.0f || p.position.x > W + 250.0f;
+            }
             return false;
         }
-    }
 
-    // 静かに舞い降りる雪の横揺れと気流
-    float2 snowAir = SampleAirFlow(p.position.xy, t * 0.45f);
-    float sway = sin(t * 1.35f + phase) * (gCSConstant.turbulence * 0.75f) + snowAir.x * 26.0f;
-    float gentleFloat = cos(t * 1.9f + phase * 1.1f) * 14.0f;
-    p.velocity.x += (gCSConstant.wind + sway - p.velocity.x) * 1.8f * dt;
-    p.velocity.y += (p.position.z + gentleFloat - p.velocity.y) * 1.5f * dt;
-    ApplyMouse(p, 0.55f, false);
-    p.position.xy += p.velocity.xy * dt;
-
-    // 空中の雪が地面に着地したら雪原として積もる
-    if (snowLayer >= 1u && p.velocity.y > 0.0f)
-    {
-        float groundY = GetSnowGroundY(index, p.position.x, W, H);
-        if (p.position.y >= groundY)
+        // スペースキーを離した直後のオーロラ・ダイヤモンドダストは通常の雪へ戻す
+        if (p.pad >= 9.5f)
         {
-            bool insideScreen = (p.position.x >= -10.0f && p.position.x <= W + 10.0f);
-            if (insideScreen && (snowLayer == 2u || Rand(index, 57) < 0.50f))
-            {
-                p.position.y = groundY;
-                p.velocity = float3(0.0f, 0.0f, 1.0f);
-                float clumpW = lerp(13.0f, 28.0f, FixedRand(index, 58));
-                p.scale = float3(clumpW, clumpW * 0.52f, 0.90f);
-                p.position.z = (FixedRand(index, 59) - 0.5f) * 0.25f;
-                p.pad = 9.0f + FixedRand(index, 9) * 0.45f;
-                p.currentTime = 0.0f;
-                p.lifeTime = lerp(18.0f, 32.0f, Rand(index, 60));
-                return false;
-            }
             return true;
         }
+
+        // 地面に積もった雪の処理
+        if (p.velocity.z > 0.5f)
+        {
+            ApplyMouseToSettledSnow(p, index);
+            if (p.velocity.z > 0.5f)
+            {
+                p.currentTime -= dt * 0.78f;
+                return false;
+            }
+        }
+
+        // 静かに舞い降りる雪の横揺れと気流
+        float2 snowAir = SampleAirFlow(p.position.xy, t * 0.45f);
+        float sway = sin(t * 1.35f + phase) * (gCSConstant.turbulence * 0.75f) + snowAir.x * 26.0f;
+        float gentleFloat = cos(t * 1.9f + phase * 1.1f) * 14.0f;
+        p.velocity.x += (gCSConstant.wind + sway - p.velocity.x) * 1.8f * dt;
+        p.velocity.y += (p.position.z + gentleFloat - p.velocity.y) * 1.5f * dt;
+        ApplyMouse(p, 0.55f, false);
+        p.position.xy += p.velocity.xy * dt;
+
+        // 空中の雪が地面に着地したら雪原として積もる
+        if (snowLayer >= 1u && p.velocity.y > 0.0f)
+        {
+            float groundY = GetSnowGroundY(index, p.position.x, W, H);
+            if (p.position.y >= groundY)
+            {
+                bool insideScreen = (p.position.x >= -10.0f && p.position.x <= W + 10.0f);
+                if (insideScreen && (snowLayer == 2u || Rand(index, 57) < 0.50f))
+                {
+                    p.position.y = groundY;
+                    p.velocity = float3(0.0f, 0.0f, 1.0f);
+                    float clumpW = lerp(13.0f, 28.0f, FixedRand(index, 58));
+                    p.scale = float3(clumpW, clumpW * 0.52f, 0.90f);
+                    p.position.z = (FixedRand(index, 59) - 0.5f) * 0.25f;
+                    p.pad = 9.0f + FixedRand(index, 9) * 0.45f;
+                    p.currentTime = 0.0f;
+                    p.lifeTime = lerp(18.0f, 32.0f, Rand(index, 60));
+                    return false;
+                }
+                return true;
+            }
+        }
+        return p.position.y > H + 50.0f || p.position.x > W + 280.0f || p.position.x < -280.0f;
     }
-    return p.position.y > H + 50.0f || p.position.x > W + 280.0f || p.position.x < -280.0f;
+
+    if (gCSConstant.mode == 5)
+    {
+        // mode 5: サイバーパンク (12:ネオンオーブ・走査光 / 13:デジタルコードレイン / 14:サイバーHUDレティクル / 15:ワープリング)
+        uint cyberLayer = GetCyberLayer(index);
+        bool isCyberBlackHole = gCSConstant.tornado > 0.5f;
+
+        // スペースキー押下中: 電脳ブラックホール（次元収束渦）演出
+        if (isCyberBlackHole)
+        {
+            ApplyCyberBlackHole(p, index, cyberLayer);
+            return false;
+        }
+
+        // スペースキーを離した直後の収束パーティクルは通常状態へ戻す
+        if (p.velocity.z > 1.5f)
+        {
+            return true;
+        }
+
+        // 通常時: 地面には積もらず電脳空間を循環し、マウスに電磁干渉を受ける
+        float2 cyberAir = SampleAirFlow(p.position.xy, t * 0.85f);
+        if (cyberLayer == 0u)
+        {
+            // 遠景ネオンオーブ・走査スキャン光
+            p.velocity.y += cyberAir.y * (gCSConstant.turbulence * 0.25f) * dt;
+            ApplyMouse(p, 0.45f, false);
+            p.position.xy += p.velocity.xy * dt;
+            float margin = p.scale.x + 140.0f;
+            return p.position.x < -margin || p.position.x > W + margin || p.position.y < -margin || p.position.y > H + margin;
+        }
+        else if (cyberLayer == 1u)
+        {
+            // デジタルコードレイン: 垂直に降り注ぎながらマウス周囲で電磁偏向する
+            p.velocity.x += (gCSConstant.wind * 0.35f - p.velocity.x) * 3.5f * dt;
+            p.velocity.y += (p.position.z - p.velocity.y) * 2.5f * dt;
+            ApplyMouse(p, 0.55f, false);
+            p.position.xy += p.velocity.xy * dt;
+            float margin = p.scale.y + 90.0f;
+            return p.position.y > H + margin || p.position.y < -margin * 2.0f || p.position.x < -120.0f || p.position.x > W + 120.0f;
+        }
+        else
+        {
+            // サイバーHUDレティクル: 空中を漂い、マウスが近づくと電磁反発＋微細なグリッチ揺れを起こす
+            float2 targetV = float2(
+                gCSConstant.wind * 0.6f + cos(t * 1.2f + phase) * (gCSConstant.turbulence * 0.7f) + cyberAir.x * 32.0f,
+                sin(t * 1.5f + phase * 1.3f) * (gCSConstant.turbulence * 0.7f) + cyberAir.y * 32.0f
+            );
+            p.velocity.xy += (targetV - p.velocity.xy) * 2.0f * dt;
+            ApplyMouse(p, 0.90f, false);
+            p.position.xy += p.velocity.xy * dt;
+            float margin = p.scale.x + 100.0f;
+            return p.position.x < -margin || p.position.x > W + margin || p.position.y < -margin || p.position.y > H + margin;
+        }
+    }
+
+    return false;
 }
 
 [numthreads(1024, 1, 1)]
@@ -1131,7 +1348,7 @@ void main(uint3 DTid : SV_DispatchThreadID)
     }
     else
     {
-        // ===== モード1~4: 画面ピクセル座標で動く演出 =====
+        // ===== モード1~5: 画面ピクセル座標で動く演出 =====
         bool fill = reset || p.lifeTime == 0.0f; // 画面全体にばらまいて作る
         p.currentTime += gCSConstant.deltaTime;
 
@@ -1144,7 +1361,45 @@ void main(uint3 DTid : SV_DispatchThreadID)
         drawScale = p.scale.xy;
         float t = p.currentTime;
         float fade;
-        if (gCSConstant.mode == 4)
+        if (gCSConstant.mode == 5)
+        {
+            // サイバーパンクモード (12:ネオンオーブ / 13:コードレイン / 14:HUDレティクル / 15:ワープリング)
+            if (p.velocity.z > 1.5f)
+            {
+                // 電脳ブラックホール収束中の回転・発光演出
+                fade = 1.0f;
+                if (p.pad >= 14.5f)
+                {
+                    rotAngle = gCSConstant.time * p.position.z + float(index % 628u) * 0.01f;
+                }
+                else if (p.pad >= 12.5f && p.pad < 13.5f)
+                {
+                    rotAngle = atan2(p.velocity.y, p.velocity.x) - 1.5707963f;
+                }
+                else if (p.pad >= 13.5f && p.pad < 14.5f)
+                {
+                    float dirSign = (index % 2u == 0u) ? 1.0f : -1.0f;
+                    rotAngle = gCSConstant.time * 6.5f * dirSign + float(index % 314u) * 0.02f;
+                }
+            }
+            else
+            {
+                // 通常時のデジタルパルス明滅・HUDレティクルのステップ回転
+                fade = saturate(min(t, p.lifeTime - t) / 0.40f);
+                float digitalPulse = 0.78f + 0.22f * sin(gCSConstant.time * 8.5f + float(index % 197u) * 0.41f);
+                fade *= digitalPulse;
+                if (p.pad >= 13.5f && p.pad < 14.5f)
+                {
+                    float dirSign = (index % 2u == 0u) ? 1.0f : -1.0f;
+                    rotAngle = p.position.z + gCSConstant.time * 1.15f * dirSign;
+                }
+                else if (p.pad >= 12.5f && p.pad < 13.5f)
+                {
+                    rotAngle = atan2(p.velocity.x, max(abs(p.velocity.y), 1.0f)) * -0.45f;
+                }
+            }
+        }
+        else if (gCSConstant.mode == 4)
         {
             // 雪景色モード (pad 8:結晶 / 9:綿雪・積雪 / 10:ダイヤモンドダスト / 11:オーロラ)
             fade = saturate(min(t, p.lifeTime - t) / 0.6f);

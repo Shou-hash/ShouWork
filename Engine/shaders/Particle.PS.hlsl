@@ -66,7 +66,7 @@ PixelShaderOutput main(VertexShaderOutput input)
         return output;
     }
 
-    // モード1~4: white1x1.png をベースにUVからリアルな形状・質感を生成
+    // モード1~5: white1x1.png をベースにUVからリアルな形状・質感を生成
     float2 uv = input.texcoord * 2.0f - 1.0f; // -1 ~ 1
     float shapeAlpha = 1.0f;
     float3 shade = float3(1.0f, 1.0f, 1.0f);
@@ -189,7 +189,7 @@ PixelShaderOutput main(VertexShaderOutput input)
             shade = lerp(float3(0.75f, 0.92f, 1.35f), float3(1.6f, 1.65f, 1.8f), core);
         }
     }
-    else
+    else if (input.mode < 11.5f)
     {
         // ===== モード4: 雪景色 (8:雪の結晶 / 9:綿雪・積雪 / 10:ダイヤモンドダスト / 11:オーロラ) =====
         if (input.mode < 8.5f)
@@ -253,6 +253,73 @@ PixelShaderOutput main(VertexShaderOutput input)
             float fbm = FbmDust(float2(input.texcoord.x * 2.0f, input.texcoord.y * 0.6f), input.seed);
             shapeAlpha = horizFade * vertFade * lerp(0.45f, 1.35f, ray * 0.6f + fbm * 0.4f);
             shade = lerp(float3(0.85f, 1.05f, 1.0f), float3(1.25f, 1.35f, 1.30f), saturate(0.5f - uv.y * 0.5f));
+        }
+    }
+    else
+    {
+        // ===== モード5: サイバーパンク (12:ネオンオーブ・走査光 / 13:デジタルコードレイン / 14:サイバーHUDレティクル / 15:ワープリング) =====
+        if (input.mode < 12.5f)
+        {
+            // ネオンオーブ・走査スキャン光（水平スキャンライン入り）
+            float dist = length(uv);
+            if (dist >= 1.0f)
+            {
+                discard;
+            }
+            float core = pow(saturate(1.0f - dist), 2.8f);
+            float halo = pow(saturate(1.0f - dist), 1.3f) * 0.50f;
+            float scanline = 0.78f + 0.22f * sin(uv.y * 26.0f + input.seed * 24.0f);
+            shapeAlpha = saturate(core + halo) * scanline;
+            shade = lerp(float3(0.95f, 1.05f, 1.25f), float3(1.65f, 1.65f, 1.75f), core);
+        }
+        else if (input.mode < 13.5f)
+        {
+            // デジタルコードレイン（先端高輝度＋ビット列の明滅パターン）
+            float barX = pow(saturate(1.0f - abs(uv.x)), 2.4f);
+            float headTail = smoothstep(-1.0f, 0.85f, uv.y) * smoothstep(1.0f, 0.72f, uv.y);
+            float cellId = floor((uv.y + input.seed * 12.0f) * 7.5f);
+            float bitPattern = step(0.22f, frac(sin(cellId * 12.9898f + input.seed * 78.233f) * 43758.5453f));
+            float tipGlow = smoothstep(0.45f, 0.88f, uv.y) * smoothstep(1.0f, 0.82f, uv.y);
+            shapeAlpha = barX * headTail * lerp(0.35f, 1.0f, bitPattern);
+            shade = lerp(float3(0.92f, 1.08f, 1.22f), float3(1.75f, 1.80f, 1.90f), tipGlow);
+        }
+        else if (input.mode < 14.5f)
+        {
+            // サイバーHUDレティクル（四隅の照準ブラケット＋ひし形コア）
+            float2 a = abs(uv);
+            float box = max(a.x, a.y);
+            if (box >= 0.96f)
+            {
+                discard;
+            }
+            // 四隅の照準枠
+            float frameLine = smoothstep(0.68f, 0.76f, box) * smoothstep(0.94f, 0.86f, box);
+            float cornerMask = step(0.42f, min(a.x, a.y));
+            float bracket = frameLine * cornerMask;
+
+            // 中央のひし形コアと細十字線
+            float diamond = a.x + a.y;
+            float coreDiamond = smoothstep(0.36f, 0.16f, diamond);
+            float crossHair = (smoothstep(0.06f, 0.01f, a.x) * step(a.y, 0.52f)) +
+                              (smoothstep(0.06f, 0.01f, a.y) * step(a.x, 0.52f));
+
+            shapeAlpha = saturate(bracket * 1.25f + coreDiamond * 0.85f + crossHair * 0.45f);
+            shade = lerp(float3(0.95f, 1.10f, 1.25f), float3(1.65f, 1.70f, 1.80f), saturate(bracket + coreDiamond));
+        }
+        else
+        {
+            // サイバーワープリング（デジタルセクター切れ目付きの二重回転リング）
+            float dist = length(uv);
+            if (dist >= 1.0f)
+            {
+                discard;
+            }
+            float angle = atan2(uv.y, uv.x);
+            float sector = smoothstep(-0.25f, 0.25f, sin(angle * 6.0f + input.seed * 31.4f));
+            float outerRing = pow(saturate(1.0f - abs(dist - 0.84f) / 0.14f), 1.6f) * lerp(0.25f, 1.0f, sector);
+            float innerRing = pow(saturate(1.0f - abs(dist - 0.62f) / 0.08f), 2.0f) * 0.65f;
+            shapeAlpha = saturate(outerRing + innerRing);
+            shade = float3(1.40f, 1.50f, 1.70f);
         }
     }
 

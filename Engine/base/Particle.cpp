@@ -349,7 +349,7 @@ void Particle::Update(ID3D12GraphicsCommandList* commandList, const Matrix4x4& v
 	commandList->SetDescriptorHeaps(1, descriptorHeaps);
 
 	// 定数バッファの更新
-	const int safeMode = std::clamp(mode_, 0, 4);
+	const int safeMode = std::clamp(mode_, 0, 5);
 	const ParticlePreset& pr = presets_[safeMode];
 	if (safeMode == 0) {
 		csConstantData_->viewProjection = Multiply(viewMatrix, projectionMatrix);
@@ -445,7 +445,7 @@ void Particle::Update(ID3D12GraphicsCommandList* commandList, const Matrix4x4& v
 }
 
 void Particle::Draw(ID3D12GraphicsCommandList* commandList, D3D12_GPU_DESCRIPTOR_HANDLE textureSrvHandleGPU) {
-	const int safeMode = std::clamp(mode_, 0, 4);
+	const int safeMode = std::clamp(mode_, 0, 5);
 	const bool additive = (safeMode == 0) || presets_[safeMode].additive;
 	commandList->SetPipelineState(additive ? pipelineState_.Get() : pipelineStateAlpha_.Get());
 	commandList->SetGraphicsRootSignature(rootSignature_.Get());
@@ -478,7 +478,7 @@ void Particle::DrawImGui() {
 }
 
 void Particle::SetMode(int mode) {
-	mode = std::clamp(mode, 0, 4);
+	mode = std::clamp(mode, 0, 5);
 	if (mode == mode_) {
 		return;
 	}
@@ -489,7 +489,7 @@ void Particle::SetMode(int mode) {
 }
 
 Vector4 Particle::GetBackground() const {
-	const int safeMode = std::clamp(mode_, 0, 4);
+	const int safeMode = std::clamp(mode_, 0, 5);
 	Vector4 c = presets_[safeMode].background;
 	if (safeMode == 1) {
 		// 砂嵐の突風に合わせて大気の霞み・明暗をわずかに揺らす
@@ -510,6 +510,13 @@ Vector4 Particle::GetBackground() const {
 		c.y *= 0.48f;
 		c.z *= 0.65f;
 	}
+	else if (safeMode == 5 && tornado_) {
+		// 電脳ブラックホール収束中は背景のサイバー空間がネオンパルスで脈動する
+		float pulse = 0.5f + 0.5f * std::sin(time_ * 6.0f);
+		c.x = std::clamp(c.x + 0.03f * pulse, 0.0f, 1.0f);
+		c.y = std::clamp(c.y + 0.01f * pulse, 0.0f, 1.0f);
+		c.z = std::clamp(c.z + 0.06f * pulse, 0.0f, 1.0f);
+	}
 	c.x += flash_ * 0.45f;
 	c.y += flash_ * 0.52f;
 	c.z += flash_ * 0.75f;
@@ -522,6 +529,7 @@ void Particle::InitDefaultPresets() {
 	presets_[2] = { "Spring Petals", 3200, { 0.55f, 0.78f, 0.95f, 1.0f }, { 1.00f, 0.72f, 0.80f, 0.95f }, { 1.00f, 0.88f, 0.92f, 1.00f }, 12.0f,  30.0f, 12.0f, 20.0f,  60.0f, 140.0f,  90.0f,  70.0f, 0.65f, 180.0f, 3500.0f, false };
 	presets_[3] = { "Night Storm",   7800, { 0.03f, 0.04f, 0.09f, 1.0f }, { 0.55f, 0.65f, 0.85f, 0.55f }, { 0.80f, 0.85f, 1.00f, 0.90f },  2.0f,   4.5f, 20.0f, 20.0f, 1100.0f, 1700.0f, 120.0f,  60.0f, 14.0f, 200.0f,    0.0f, false };
 	presets_[4] = { "Snowscape",     5200, { 0.09f, 0.15f, 0.26f, 1.0f }, { 0.85f, 0.93f, 1.00f, 0.88f }, { 1.00f, 1.00f, 1.00f, 0.98f },  7.0f,  18.0f, 12.0f, 22.0f,  45.0f, 105.0f,  28.0f,  45.0f, 1.0f, 170.0f, 3200.0f, false };
+	presets_[5] = { "Cyberpunk",     7200, { 0.02f, 0.02f, 0.07f, 1.0f }, { 0.04f, 0.96f, 1.00f, 0.92f }, { 1.00f, 0.12f, 0.66f, 0.95f },  8.0f,  20.0f,  4.5f,  9.5f, 160.0f, 420.0f,   0.0f,  55.0f, 1.15f, 195.0f, 6200.0f, true };
 }
 
 bool Particle::LoadPresets(const std::string& path) {
@@ -536,7 +544,7 @@ bool Particle::LoadPresets(const std::string& path) {
 			return false;
 		}
 		const auto& arr = j["presets"];
-		for (size_t i = 0; i < arr.size() && i < 4; ++i) {
+		for (size_t i = 0; i < arr.size() && i < 5; ++i) {
 			JsonToPreset(arr[i], presets_[i + 1]);
 		}
 	}
@@ -581,7 +589,7 @@ void Particle::CheckHotReload() {
 
 void Particle::DrawPresetEditor() {
 #ifdef USE_IMGUI
-	const int safeMode = std::clamp(mode_, 1, 4);
+	const int safeMode = std::clamp(mode_, 1, 5);
 	ParticlePreset& p = presets_[safeMode];
 	ImGui::Text("Preset: %s", p.name.c_str());
 	ImGui::SliderInt("Count", &p.count, 0, static_cast<int>(kNumMaxInstance));
