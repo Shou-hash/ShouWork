@@ -42,7 +42,7 @@ private:
 	// Inputクラスのポインタを管理
 	std::unique_ptr<Input> input_ = nullptr;
 
-	DirectInput* gamePad = nullptr;
+	std::unique_ptr<DirectInput> gamePad;
 
 	DebugCamera debugCamera;
 	Sound* soundManager = nullptr;

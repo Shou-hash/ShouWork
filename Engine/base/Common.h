@@ -147,7 +147,7 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(struct Transform, scale, rotate, translate)
 #pragma comment(lib, "dxgi.lib")
 #pragma comment(lib, "dinput8.lib")
 
-ID3D12Resource* UploadTextureData(
+Microsoft::WRL::ComPtr<ID3D12Resource> UploadTextureData(
 	ID3D12Resource* texture,
 	const DirectX::ScratchImage& mipImages,
 	ID3D12Device* device,

@@ -14,8 +14,7 @@ void GameScene::Finalize() {
 		whiteSrvIndex_ = UINT32_MAX;
 	}
 	particle_.reset();
-	delete gamePad;
-	gamePad = nullptr;
+	gamePad.reset();
 }
 
 void GameScene::Initialize() {
@@ -46,7 +45,7 @@ void GameScene::Initialize() {
 	viewMatrix = debugCamera.GetViewMatrix();
 	projectionMatrix = debugCamera.GetProjectionMatrix();
 
-	gamePad = new DirectInput();
+	gamePad = std::make_unique<DirectInput>();
 	gamePad->Initialize();
 
 	InitializeResources(device, commandList);

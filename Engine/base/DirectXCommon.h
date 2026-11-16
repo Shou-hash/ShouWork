@@ -10,7 +10,7 @@ class WinApp;
 // =========================================================
 // 1. DirectX12 ユーティリティ関数のプロトタイプ宣言
 // =========================================================
-ID3D12DescriptorHeap* CreateDescriptorHeap(
+Microsoft::WRL::ComPtr<ID3D12DescriptorHeap> CreateDescriptorHeap(
 	ID3D12Device* device, D3D12_DESCRIPTOR_HEAP_TYPE heapType, UINT numDescriptors, bool shadervisible);
 
 void Log(std::ostream& os, const std::string& message);
@@ -19,18 +19,15 @@ void Log(const std::string& message);
 std::wstring ConvertString(const std::string& str);
 std::string ConvertString(const std::wstring& str);
 
-IDxcBlob* CompileShader(
-	const std::wstring& filePath,
-	const wchar_t* profile,
-	IDxcUtils* dxcUtils,
-	IDxcCompiler3* dxcCompiler,
-	IDxcIncludeHandler* includeHandler);
+Microsoft::WRL::ComPtr<IDxcBlob> CompileShader(
+	const std::wstring& filePath, const wchar_t* profile,
+	IDxcUtils* dxcUtils, IDxcCompiler3* dxcCompiler, IDxcIncludeHandler* includeHandler);
 
-ID3D12Resource* CreateBufferResource(ID3D12Device* device, size_t sizeInBytes);
+Microsoft::WRL::ComPtr<ID3D12Resource> CreateBufferResource(ID3D12Device* device, size_t sizeInBytes);
 
 DirectX::ScratchImage LoadTexture(const std::string& filePath);
-ID3D12Resource* CreateTextureResource(ID3D12Device* device, const DirectX::TexMetadata& metadata);
-ID3D12Resource* CreateDepthStenciTextureResource(ID3D12Device* device, int32_t width, int32_t height);
+Microsoft::WRL::ComPtr<ID3D12Resource> CreateTextureResource(ID3D12Device* device, const DirectX::TexMetadata& metadata);
+Microsoft::WRL::ComPtr<ID3D12Resource> CreateDepthStenciTextureResource(ID3D12Device* device, int32_t width, int32_t height);
 
 D3D12_CPU_DESCRIPTOR_HANDLE GetCPUDescriptorHandle(ID3D12DescriptorHeap* descriptorHeap, uint32_t descriptorSize, uint32_t Index);
 D3D12_GPU_DESCRIPTOR_HANDLE GetGPUDescriptorHandle(ID3D12DescriptorHeap* descriptorHeap, uint32_t descriptorSize, uint32_t Index);
@@ -38,8 +35,8 @@ D3D12_GPU_DESCRIPTOR_HANDLE GetGPUDescriptorHandle(ID3D12DescriptorHeap* descrip
 ModelData LoadObjFile(const std::string& directoryPath, const std::string& fileName);
 MaterialData LoadMaterialTemplateFile(const std::string& directoryPath, const std::string& fileName);
 
-ID3D12Resource* UploadTextureData(
-	ID3D12Resource* texture,
+Microsoft::WRL::ComPtr<ID3D12Resource> UploadTextureData(
+	Microsoft::WRL::ComPtr<ID3D12Resource> texture,
 	const DirectX::ScratchImage& mipImages,
 	ID3D12Device* device,
 	ID3D12GraphicsCommandList* commandList);
