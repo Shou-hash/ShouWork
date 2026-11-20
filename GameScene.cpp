@@ -63,12 +63,14 @@ void GameScene::InitializeResources(ID3D12Device* device, ID3D12GraphicsCommandL
 	wvpResource->Map(0, nullptr, reinterpret_cast<void**>(&wvpData));
 	wvpData->WVP = MakeIdentity4x4();
 	wvpData->World = MakeIdentity4x4();
+	wvpData->WorldInverseTranspose = MakeIdentity4x4();
 
 	materialResource = CreateBufferResource(device, sizeof(Material));
 	materialResource->Map(0, nullptr, reinterpret_cast<void**>(&materialData));
 	materialData->color = Vector4(1.0f, 1.0f, 1.0f, 1.0f);
 	materialData->enableLighting = 2;
 	materialData->uvTransform = MakeIdentity4x4();
+	materialData->shininess = 40.0f;
 
 	directionalLightResource = CreateBufferResource(device, sizeof(DirectionalLight));
 	directionalLightResource->Map(0, nullptr, reinterpret_cast<void**>(&directionalLightData));
@@ -154,9 +156,13 @@ void GameScene::InitializeSphere(ID3D12Device* device) {
 	sphereMaterialData->color = Vector4(1.0f, 1.0f, 1.0f, 1.0f);
 	sphereMaterialData->enableLighting = 2;
 	sphereMaterialData->uvTransform = MakeIdentity4x4();
+	sphereMaterialData->shininess = 40.0f;
 
 	sphereWvpResource = CreateBufferResource(device, sizeof(TransformationMatrix));
 	sphereWvpResource->Map(0, nullptr, reinterpret_cast<void**>(&sphereWvpData));
+	sphereWvpData->WVP = MakeIdentity4x4();
+	sphereWvpData->World = MakeIdentity4x4();
+	sphereWvpData->WorldInverseTranspose = MakeIdentity4x4();
 }
 
 void GameScene::SaveGameData(const std::string& filePath) {
@@ -424,10 +430,23 @@ void GameScene::Update() {
 		transform.rotate.y = sphereRotate[1] * (std::numbers::pi_v<float> / 180.0f);
 		transform.rotate.z = sphereRotate[2] * (std::numbers::pi_v<float> / 180.0f);
 
+		// 逆転置行列を求めるヘルパー
+		auto MakeInverseTranspose = [](const Matrix4x4& m) -> Matrix4x4 {
+			Matrix4x4 inv = Inverse(m);
+			Matrix4x4 result{};
+			for (int r = 0; r < 4; ++r) {
+				for (int c = 0; c < 4; ++c) {
+					result.m[r][c] = inv.m[c][r];
+				}
+			}
+			return result;
+			};
+
 		Matrix4x4 worldMatrix = MakeAffineMatrix(transform.scale, transform.rotate, transform.translate);
 		Matrix4x4 worldViewProjectionMatrix = Multiply(worldMatrix, Multiply(viewMatrix, projectionMatrix));
 		wvpData->WVP = worldViewProjectionMatrix;
 		wvpData->World = worldMatrix;
+		wvpData->WorldInverseTranspose = MakeInverseTranspose(worldMatrix);
 
 		float length = std::sqrt(uiLightDirection[0] * uiLightDirection[0] +
 			uiLightDirection[1] * uiLightDirection[1] +
@@ -465,10 +484,12 @@ void GameScene::Update() {
 		Matrix4x4 sprite2DProjectionMatrix = MakeOrthographicMatrix(0.0f, 1280.0f, 0.0f, 720.0f, 0.0f, 100.0f);
 		spriteWvpData->WVP = Multiply(spriteWorldMatrix, Multiply(sprite2DViewMatrix, sprite2DProjectionMatrix));
 		spriteWvpData->World = spriteWorldMatrix;
+		spriteWvpData->WorldInverseTranspose = MakeInverseTranspose(spriteWorldMatrix);
 
 		Matrix4x4 sphereWorldMatrix = MakeAffineMatrix(sphereTransform.scale, sphereTransform.rotate, sphereTransform.translate);
 		sphereWvpData->WVP = Multiply(sphereWorldMatrix, Multiply(viewMatrix, projectionMatrix));
 		sphereWvpData->World = sphereWorldMatrix;
+		sphereWvpData->WorldInverseTranspose = MakeInverseTranspose(sphereWorldMatrix);
 
 		sphereUVScale.x = uiSphereUVScale[0];
 		sphereUVScale.y = uiSphereUVScale[1];
@@ -648,14 +669,16 @@ void GameScene::DrawImGui() {
 					sphereBlendMode_ = static_cast<BlendMode>(sphereBlendIdx);
 				}
 
-				const char* lightingTypes[] = { "None (0)", "Lambert (1)", "Half Lambert (2)" };
+				const char* lightingTypes[] = { "None (0)", "Lambert (1)", "Half Lambert (2)", "Phong (3)", "Blinn-Phong (4)" };
 				if (ImGui::CollapsingHeader("Material & Lighting", ImGuiTreeNodeFlags_DefaultOpen)) {
 					ImGui::ColorEdit4("Material Color", &sphereMaterialData->color.x);
 					int sphereLighting = sphereMaterialData->enableLighting;
 					if (ImGui::Combo("Lighting Mode", &sphereLighting, lightingTypes, static_cast<int>(std::size(lightingTypes)))) {
 						sphereMaterialData->enableLighting = sphereLighting;
 					}
+					ImGui::DragFloat("Shininess", &sphereMaterialData->shininess, 0.5f, 1.0f, 256.0f);
 				}
+
 				if (ImGui::CollapsingHeader("Transform & UV")) {
 					ImGui::SliderFloat3("Scale", &sphereTransform.scale.x, 0.1f, 10.0f);
 					ImGui::SliderFloat3("Translate", &sphereTransform.translate.x, -10.0f, 10.0f);
@@ -766,6 +789,8 @@ void GameScene::Draw() {
 
 	if (showSphere) {
 		BlendManager::GetInstance()->SetPipelineState(commandList, sphereBlendMode_);
+		LightManger::GetInstance()->SetCameraPosition(debugCamera.GetTranslation());
+		LightManger::GetInstance()->Bind(commandList);
 
 		D3D12_GPU_DESCRIPTOR_HANDLE currentSphereTextureHandle = textureSrvHandleGPU3;
 		if (sphereTextureIndex == 1) {
@@ -879,6 +904,7 @@ void GameScene::InitializeBackground(ID3D12Device* device) {
 	bgWvpResource->Map(0, nullptr, reinterpret_cast<void**>(&wvp));
 	wvp->WVP = MakeIdentity4x4();
 	wvp->World = MakeIdentity4x4();
+	wvp->WorldInverseTranspose = MakeIdentity4x4();
 }
 
 void GameScene::DrawBackground(ID3D12GraphicsCommandList* commandList) {

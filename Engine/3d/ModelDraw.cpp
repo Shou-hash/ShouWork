@@ -3,6 +3,7 @@
 #include "Engine/3d/DebugCamera.h"
 #include "Engine/3d/LightManger.h"
 #include "Engine/Base/BlendManager.h"
+#include "Engine/math/Matrix4x4.h"
 #include <cassert>
 
 ID3D12GraphicsCommandList* ModelDraw::sCommandList_ = nullptr;
@@ -56,6 +57,13 @@ void ModelDraw::Draw(Model* model, const struct Transform& transform, const Debu
 		if (inst.wvpData) {
 			inst.wvpData->WVP = wvpMatrix;
 			inst.wvpData->World = worldMatrix;
+			
+			Matrix4x4 invWorld = Inverse(worldMatrix);
+			for (int r = 0; r < 4; ++r) {
+				for (int c = 0; c < 4; ++c) {
+					inst.wvpData->WorldInverseTranspose.m[r][c] = invWorld.m[c][r];
+				}
+			}
 		}
 
 		// テクスチャハンドルの決定

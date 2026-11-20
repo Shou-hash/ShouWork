@@ -77,6 +77,7 @@ std::shared_ptr<Model> ModelLoader::LoadOBJ(const std::string& directoryPath, co
 		if (inst.wvpData) {
 			inst.wvpData->WVP = MakeIdentity4x4();
 			inst.wvpData->World = MakeIdentity4x4();
+			inst.wvpData->WorldInverseTranspose = MakeIdentity4x4();
 		}
 
 		// 4. テクスチャ読み込み & SRV割り当て
