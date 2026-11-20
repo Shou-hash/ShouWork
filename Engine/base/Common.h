@@ -80,6 +80,14 @@ struct Material
 	int32_t enableLighting;
 	float padding[3];
 	Matrix4x4 uvTransform;
+	float shininess;
+	float padding2[3];
+};
+
+struct CameraForGPU
+{
+	Vector3 worldPosition;
+	float padding;
 };
 
 struct TransformationMatrix
@@ -130,6 +138,7 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(struct Transform, scale, rotate, translate)
 #include "Engine/input/DirectInput.h"
 #include "Engine/3d/ModelLoader.h"
 #include "Engine/2d/TextureManager.h"
+#include "Engine/3d/LightManger.h"
 #include "Engine/3d/ModelDraw.h"
 #include "Engine/Base/BlendManager.h"
 #include "Engine/Input/Input.h"

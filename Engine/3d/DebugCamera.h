@@ -22,6 +22,7 @@ public:
     // ゲッター
     const Matrix4x4& GetViewMatrix() const { return viewMatrix_; }
     const Matrix4x4& GetProjectionMatrix() const { return projectionMatrix_; }
+    const Vector3& GetTranslation() const { return translation_; }
 
 private:
     // X, Y, Z軸回りのローカル回転角

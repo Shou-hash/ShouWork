@@ -40,10 +40,31 @@ struct ParticleCSConstant
     float tornado;
     float mouseVelX;
     float mouseVelY;
+
+   // ---- 3Dモデル化後の当たり判定用パラメータ ----
+    float3 colliderSphereCenter;
+    float colliderSphereRadius;
+    float3 colliderAABBMin;
+    float particleRadius;
+    float3 colliderAABBMax;
+    float restitution;
+    float groundY;
+    uint collisionFlags; // bit0: Sphere, bit1: AABB, bit2: Ground
+    float2 pad2;
+
+   // ---- 砂漠モードの3Dモデル当たり判定用パラメータ ----
+    float2 modelColliderCenter;
+    float modelColliderRadius;
+    uint modelColliderActive;
+
+    // ---- 砂漠モードの3D空間マウス用パラメータ ----
+    float3 desertMouseWorldPos;
+    float desertMouseActive;
 };
 
 ConstantBuffer<ParticleCSConstant> gCSConstant : register(b0);
 RWStructuredBuffer<ParticleForGPU> gParticles : register(u0);
+RWStructuredBuffer<uint> gHitCounter : register(u1);
 
 // GPU用の簡易ハッシュ（疑似乱数）関数
 float Hash(uint seed)
@@ -129,6 +150,34 @@ uint GetDesertLayer(uint index)
     return 3u;
 }
 
+// 3D空気の渦・気流ベクトル（空間的に連続したうねりを作る）
+float3 SampleAirFlow3D(float3 pos, float t)
+{
+    float2 uvXY = float2(pos.x * 0.16f - t * 0.55f, pos.y * 0.24f + pos.z * 0.11f);
+    float2 uvZY = float2(pos.z * 0.16f - t * 0.35f, pos.y * 0.22f - pos.x * 0.09f);
+    float n1 = Noise2D(uvXY) * 2.0f - 1.0f;
+    float n2 = Noise2D(uvXY * 2.15f + float2(13.7f, -7.3f)) * 2.0f - 1.0f;
+    float n3 = Noise2D(uvZY) * 2.0f - 1.0f;
+    return float3(n1 * 0.6f + n2 * 0.4f, n1 * 0.7f - n2 * 0.45f, n3 * 0.65f + n2 * 0.35f);
+}
+
+// 3D砂丘の地表高さ（XZ平面に緩やかな砂丘の起伏を作る）
+float GetDuneSurfaceY3D(float x, float z)
+{
+    float dune1 = sin(x * 0.24f + z * 0.12f + 0.6f) * 0.75f;
+    float dune2 = cos(z * 0.31f - x * 0.09f - 0.8f) * 0.45f;
+    float ripple = sin(x * 1.15f + z * 0.65f) * 0.08f;
+    return gCSConstant.groundY + 0.65f + dune1 + dune2 + ripple;
+}
+
+// 粒ごとの目標堆積Y座標（3D空間用）
+float GetParticleDepositY3D(uint index, float x, float z)
+{
+    float surfaceY = GetDuneSurfaceY3D(x, z);
+    float depth = FixedRand(index, 13) * 0.85f;
+    return max(surfaceY - depth, gCSConstant.groundY - 0.4f);
+}
+
 // 花びらパーティクルの層判定 (0:遠景のぼかし・光の粒, 1:空中を舞う花びら, 2:地面に積もる花びら)
 uint GetPetalLayer(uint index)
 {
@@ -208,9 +257,212 @@ float3 GetCyberNeonColor(uint index, float r)
     return (r < 0.52f) ? gCSConstant.colorA.rgb : gCSConstant.colorB.rgb;
 }
 
-// マウスによる気流干渉
-void ApplyMouse(inout ParticleForGPU p, float swirl, bool aerodynamic)
+// 3Dモデルパーティクルの当たり判定（球体・AABB・床面）
+void Resolve3DCollision(inout ParticleForGPU p)
 {
+    bool hit = false;
+    float r = gCSConstant.particleRadius * max(p.scale.x, max(p.scale.y, p.scale.z));
+
+    // 1. 球体コライダーとの当たり判定
+    if ((gCSConstant.collisionFlags & 1u) != 0u)
+    {
+        float3 diff = p.position - gCSConstant.colliderSphereCenter;
+        float dist = length(diff);
+        float minDist = r + gCSConstant.colliderSphereRadius;
+        if (dist < minDist)
+        {
+            float3 n = (dist > 1e-5f) ? (diff / dist) : float3(0.0f, 1.0f, 0.0f);
+            p.position = gCSConstant.colliderSphereCenter + n * minDist;
+            float vn = dot(p.velocity, n);
+            if (vn < 0.0f)
+            {
+                p.velocity -= (1.0f + gCSConstant.restitution) * vn * n;
+            }
+            hit = true;
+        }
+    }
+
+    // 2. AABBコライダーとの当たり判定
+    if ((gCSConstant.collisionFlags & 2u) != 0u)
+    {
+        float3 closest = clamp(p.position, gCSConstant.colliderAABBMin, gCSConstant.colliderAABBMax);
+        float3 diff = p.position - closest;
+        float dist = length(diff);
+        if (dist < r)
+        {
+            float3 n = (dist > 1e-5f) ? (diff / dist) : float3(0.0f, 1.0f, 0.0f);
+            p.position = closest + n * r;
+            float vn = dot(p.velocity, n);
+            if (vn < 0.0f)
+            {
+                p.velocity -= (1.0f + gCSConstant.restitution) * vn * n;
+            }
+            hit = true;
+        }
+    }
+
+    // 3. 床面コライダーとの当たり判定
+    if ((gCSConstant.collisionFlags & 4u) != 0u)
+    {
+        if (p.position.y - r < gCSConstant.groundY)
+        {
+            p.position.y = gCSConstant.groundY + r;
+            if (p.velocity.y < 0.0f)
+            {
+                p.velocity.y = -p.velocity.y * gCSConstant.restitution;
+                p.velocity.xz *= 0.92f;
+            }
+            hit = true;
+        }
+    }
+
+    // 衝突時は色変化とヒットカウンタ加算
+    if (hit)
+    {
+        p.color.rgb = lerp(p.color.rgb, float3(1.0f, 0.35f, 0.15f), 0.7f);
+        InterlockedAdd(gHitCounter[0], 1u);
+    }
+}
+
+// 3D空間の砂漠パーティクルに対するマウス気流干渉
+void ApplyDesertMouse3D(inout ParticleForGPU p)
+{
+    if (gCSConstant.desertMouseActive < 0.5f)
+        return;
+
+    float3 mouse = gCSConstant.desertMouseWorldPos;
+    float3 d = p.position - mouse;
+    float dist = length(d);
+    float r = gCSConstant.mouseRadius;
+    if (dist >= r)
+        return;
+
+    float3 dir = dist > 0.001f ? d / dist : float3(0.0f, 1.0f, 0.0f);
+    float k = 1.0f - dist / r;
+    float power = k * k * gCSConstant.mouseForce * (1.0f + gCSConstant.mouseDown * 2.5f);
+
+    float3 tangent = normalize(float3(-dir.z, 0.25f, dir.x) + float3(1e-4f, 0.0f, 0.0f));
+    float side = (d.z >= 0.0f) ? 1.0f : -1.0f;
+    float3 flow = dir * 0.55f + tangent * side * 0.75f + float3(0.15f, 0.65f, 0.0f);
+    p.velocity += flow * power * gCSConstant.deltaTime;
+}
+
+// 3D空間に貯まっている砂場に対するマウスの反応（移動すると砂が舞い散る）
+void ApplyMouseToSettledSand(inout ParticleForGPU p, uint index)
+{
+    if (gCSConstant.desertMouseActive < 0.5f)
+        return;
+
+    float3 mouse = gCSConstant.desertMouseWorldPos;
+    float3 d = p.position - mouse;
+    float dist = length(d);
+    float r = gCSConstant.mouseRadius * 0.95f;
+    if (dist >= r)
+        return;
+
+    float2 mouseVel = float2(gCSConstant.mouseVelX, gCSConstant.mouseVelY);
+    float mouseSpeed = length(mouseVel);
+    float k = 1.0f - dist / r;
+
+    // マウスが砂場で動いたとき、またはクリック中に砂を巻き上げる
+    float triggerSpeed = (gCSConstant.mouseDown > 0.5f) ? 0.1f : 0.6f;
+    if (mouseSpeed > triggerSpeed || gCSConstant.mouseDown > 0.5f)
+    {
+        float3 dir = dist > 0.001f ? d / dist : float3(0.0f, 1.0f, 0.0f);
+        float boost = 1.0f + gCSConstant.mouseDown * 1.6f;
+        float kick = clamp(mouseSpeed * 0.55f, 2.0f, 9.5f) * k * boost;
+
+        // 堆積状態を解除して空中へ舞い上げる
+        p.pad = 1.6f + FixedRand(index, 9) * 0.35f;
+        p.velocity.x = mouseVel.x * 0.5f * k + dir.x * kick + (Rand(index, 14) - 0.35f) * 3.5f;
+        p.velocity.y = abs(kick) * lerp(0.55f, 1.15f, Rand(index, 15)) + 1.6f;
+        p.velocity.z = dir.z * kick + (Rand(index, 29) - 0.5f) * 3.5f;
+        p.position.y += 0.08f;
+
+        // 舞い上がる砂粒の見た目に切り替え
+        float grainSize = lerp(0.06f, 0.14f, FixedRand(index, 16));
+        p.scale = float3(grainSize * 2.2f, grainSize, 0.88f);
+        p.currentTime = min(p.currentTime, p.lifeTime * 0.4f);
+    }
+}
+
+// 砂漠パーティクルとplayerモデルの3D当たり判定（衝突時の押し戻し・反射・巻き上げ・色反応）
+void ApplyDesertModelCollision(inout ParticleForGPU p, uint index, uint layer)
+{
+    if (gCSConstant.modelColliderActive == 0u || gCSConstant.colliderSphereRadius <= 0.0f)
+        return;
+
+    float3 center = gCSConstant.colliderSphereCenter;
+    float r = gCSConstant.colliderSphereRadius;
+    float3 diff = p.position - center;
+    float dist = length(diff);
+
+    // 地面に堆積中の砂がplayerモデルに接触したら舞い上げる
+    if (layer >= 2u && p.pad < 1.51f)
+    {
+        float settledRange = r * 1.25f;
+        if (dist < settledRange)
+        {
+            float3 n = (dist > 0.001f) ? (diff / dist) : float3(0.0f, 1.0f, 0.0f);
+            float kick = lerp(2.8f, 6.8f, Rand(index, 26));
+            p.position = center + n * (settledRange + 0.05f);
+            p.velocity.x = n.x * kick + (Rand(index, 27) - 0.35f) * 2.5f;
+            p.velocity.y = abs(kick) * lerp(0.55f, 1.15f, Rand(index, 28)) + 1.4f;
+            p.velocity.z = n.z * kick + (Rand(index, 30) - 0.5f) * 2.5f;
+
+            float grainSize = lerp(0.06f, 0.14f, FixedRand(index, 16));
+            p.scale = float3(grainSize * 2.3f, grainSize, 0.92f);
+            p.color.rgb = lerp(p.color.rgb, float3(1.0f, 0.86f, 0.52f), 0.75f);
+            p.pad = 1.6f + FixedRand(index, 9) * 0.35f;
+            p.currentTime = min(p.currentTime, p.lifeTime * 0.35f);
+            InterlockedAdd(gHitCounter[0], 1u);
+        }
+        return;
+    }
+
+    // 飛翔中の砂粒・砂塵との3D球体当たり判定
+    float grainRadius = (layer >= 2u) ? max(p.scale.y * 0.5f, 0.04f) : (p.scale.y * 0.25f);
+    float minDist = r + grainRadius;
+    if (dist >= minDist)
+        return;
+
+    float3 n = (dist > 0.001f) ? (diff / dist) : float3(0.0f, 1.0f, 0.0f);
+    float3 tangent = normalize(float3(-n.z, 0.15f, n.x) + float3(1e-4f, 0.0f, 0.0f));
+    float side = (diff.z >= 0.0f) ? 1.0f : -1.0f;
+
+    // モデル境界の外側へ押し戻す
+    p.position = center + n * minDist;
+
+    float vn = dot(p.velocity, n);
+    if (vn < 0.0f)
+    {
+        if (layer >= 2u)
+        {
+            // 砂粒はモデル表面で跳ね返りつつ側面へ弾け飛ぶ
+            float bounce = max(gCSConstant.restitution, 0.55f);
+            p.velocity -= (1.0f + bounce) * vn * n;
+            p.velocity += tangent * side * abs(vn) * 0.45f;
+        }
+        else
+        {
+            // 砂煙・砂塵はモデルを回り込む3D気流に変化する
+            p.velocity -= vn * n;
+            p.velocity += (n * 1.2f + tangent * side * 2.6f) * gCSConstant.deltaTime * 12.0f;
+        }
+    }
+
+    // 衝突したパーティクルに反応を反映（ハイライト砂金色へ変化＋アルファ強調）
+    p.color.rgb = lerp(p.color.rgb, float3(1.0f, 0.84f, 0.48f), (layer >= 2u) ? 0.85f : 0.45f);
+    p.scale.z = min(p.scale.z * 1.15f, 0.98f);
+    InterlockedAdd(gHitCounter[0], 1u);
+}
+
+// 2D画面座標パーティクルに対するマウス気流干渉（モード2~5用）
+void ApplyMouse(inout ParticleForGPU p, float scale, bool upwardLift)
+{
+    if (gCSConstant.mouseX <= -5000.0f)
+        return;
+
     float2 mouse = float2(gCSConstant.mouseX, gCSConstant.mouseY);
     float2 d = p.position.xy - mouse;
     float dist = length(d);
@@ -220,58 +472,9 @@ void ApplyMouse(inout ParticleForGPU p, float swirl, bool aerodynamic)
 
     float2 dir = dist > 0.001f ? d / dist : float2(0.0f, -1.0f);
     float k = 1.0f - dist / r;
-    float power = k * k * gCSConstant.mouseForce * (1.0f + gCSConstant.mouseDown * 2.5f);
-
-    if (aerodynamic)
-    {
-        // 障害物を回り込む風＋後流の巻き上げ渦＋マウス移動の引きずり
-        float2 tangent = float2(-dir.y, dir.x);
-        float side = (d.y >= 0.0f) ? 1.0f : -1.0f;
-        float wake = saturate((d.x + r * 0.3f) / r);
-        float2 mouseVel = float2(gCSConstant.mouseVelX, gCSConstant.mouseVelY);
-        float2 flow = dir * 0.45f + tangent * side * 0.85f + float2(0.2f, -0.55f) * wake;
-        p.velocity.xy += (flow * power + mouseVel * k * 2.2f) * gCSConstant.deltaTime;
-    }
-    else
-    {
-        p.velocity.xy += (dir + float2(-dir.y, dir.x) * swirl) * power * gCSConstant.deltaTime;
-    }
-}
-
-// 貯まっている砂場に対するマウスの反応（移動すると砂が舞い散る）
-void ApplyMouseToSettledSand(inout ParticleForGPU p, uint index)
-{
-    float2 mouse = float2(gCSConstant.mouseX, gCSConstant.mouseY);
-    float2 d = p.position.xy - mouse;
-    float dist = length(d);
-    float r = gCSConstant.mouseRadius * 0.85f;
-    if (dist >= r)
-        return;
-
-    float2 mouseVel = float2(gCSConstant.mouseVelX, gCSConstant.mouseVelY);
-    float mouseSpeed = length(mouseVel);
-    float k = 1.0f - dist / r;
-
-    // マウスが砂場で動いたとき、またはクリック中に砂を巻き上げる
-    float triggerSpeed = (gCSConstant.mouseDown > 0.5f) ? 5.0f : 35.0f;
-    if (mouseSpeed > triggerSpeed || gCSConstant.mouseDown > 0.5f)
-    {
-        float2 dir = dist > 0.001f ? d / dist : float2(0.0f, -1.0f);
-        float boost = 1.0f + gCSConstant.mouseDown * 1.6f;
-        float kick = clamp(mouseSpeed * 0.45f, 120.0f, 680.0f) * k * boost;
-
-        // 堆積状態を解除して空中へ舞い上げる
-        p.velocity.z = 0.0f;
-        p.velocity.x = mouseVel.x * 0.55f * k + dir.x * kick + (Rand(index, 14) - 0.35f) * 240.0f;
-        p.velocity.y = -abs(kick) * lerp(0.55f, 1.15f, Rand(index, 15)) - 90.0f + mouseVel.y * 0.25f * k;
-        p.position.y -= 3.0f;
-
-        // 舞い上がる砂粒の見た目に切り替え
-        float grainSize = lerp(3.0f, 7.5f, FixedRand(index, 16));
-        p.scale = float3(grainSize * 2.2f, grainSize, 0.88f);
-        p.pad = 1.6f + FixedRand(index, 9) * 0.35f;
-        p.currentTime = min(p.currentTime, p.lifeTime * 0.4f);
-    }
+    float power = k * k * gCSConstant.mouseForce * scale * (1.0f + gCSConstant.mouseDown * 2.2f);
+    float2 lift = upwardLift ? float2(0.0f, -0.35f) : float2(0.0f, 0.0f);
+    p.velocity.xy += (dir + lift) * power * gCSConstant.deltaTime;
 }
 
 // 地面に積もった花びらに対するマウスの反応（移動すると花びらが舞い上がる）
@@ -339,80 +542,69 @@ void ApplyMouseToSettledSnow(inout ParticleForGPU p, uint index)
     }
 }
 
-// スペースキー押下中の竜巻による巻き上げ処理（モード1:砂漠）
+// スペースキー押下中の3D竜巻による巻き上げ処理（モード1:砂漠）
 void ApplyTornado(inout ParticleForGPU p, uint index, uint layer)
 {
     float dt = gCSConstant.deltaTime;
     float t = gCSConstant.time;
-    float W = gCSConstant.screenW;
-    float H = gCSConstant.screenH;
     float phase = float(index % 997u);
+    float baseGround = gCSConstant.groundY;
 
-    // 竜巻の中心X位置（画面中央付近を蛇行しつつマウス位置にもわずかに寄る）
-    float baseX = (gCSConstant.mouseX > -5000.0f) ? lerp(W * 0.5f, clamp(gCSConstant.mouseX, W * 0.15f, W * 0.85f), 0.35f) : W * 0.5f;
-    float centerX = baseX + sin(t * 1.25f) * 150.0f + sin(t * 2.65f) * 48.0f;
+    // 竜巻の中心XZ位置（3D空間中央付近を蛇行しつつマウス3D位置にもわずかに寄る）
+    float baseX = (gCSConstant.desertMouseActive > 0.5f) ? lerp(0.0f, clamp(gCSConstant.desertMouseWorldPos.x, -12.0f, 12.0f), 0.35f) : 0.0f;
+    float baseZ = (gCSConstant.desertMouseActive > 0.5f) ? lerp(0.0f, clamp(gCSConstant.desertMouseWorldPos.z, -12.0f, 12.0f), 0.35f) : 0.0f;
+    float centerX = baseX + sin(t * 1.25f) * 2.6f + sin(t * 2.65f) * 0.85f;
+    float centerZ = baseZ + cos(t * 1.10f) * 2.6f + cos(t * 2.35f) * 0.85f;
 
-    // 高さに応じた漏斗（じょうご）形状（下は細く、上空ほど大きく広がる）
-    float hNorm = saturate((H - p.position.y) / max(H, 1.0f));
-    float funnelRadius = lerp(38.0f, 340.0f, pow(hNorm, 1.15f));
-    float spineX = centerX + sin(hNorm * 5.2f - t * 4.5f) * (32.0f * hNorm + 8.0f);
+    // 高さに応じた3D漏斗（じょうご）形状（下は細く、上空ほど大きく広がる）
+    float hNorm = saturate((p.position.y - baseGround) / 11.0f);
+    float funnelRadius = lerp(0.65f, 5.8f, pow(hNorm, 1.15f));
+    float spineX = centerX + sin(hNorm * 5.2f - t * 4.5f) * (0.65f * hNorm + 0.15f);
+    float spineZ = centerZ + cos(hNorm * 5.2f - t * 4.5f) * (0.65f * hNorm + 0.15f);
 
-    float dx = p.position.x - spineX;
-    float absDx = abs(dx);
-    float pullRange = funnelRadius + lerp(280.0f, 460.0f, 1.0f - hNorm);
+    float2 xzDiff = float2(p.position.x - spineX, p.position.z - spineZ);
+    float radialDist = length(xzDiff);
+    float pullRange = funnelRadius + lerp(4.5f, 7.5f, 1.0f - hNorm);
 
     // 地面に貯まっている砂も竜巻の吸引圏内なら引き剥がして巻き上げる
-    if (p.velocity.z > 0.5f)
+    if (layer >= 2u && p.pad < 1.51f)
     {
-        if (absDx < pullRange)
+        if (radialDist < pullRange)
         {
-            p.velocity.z = 0.0f;
-            p.position.y -= 4.0f + Rand(index, 17) * 8.0f;
-            p.velocity.y = -lerp(180.0f, 420.0f, Rand(index, 18));
-            float grainSize = lerp(3.2f, 8.5f, FixedRand(index, 16));
-            p.scale = float3(grainSize * 2.4f, grainSize, 0.90f);
             p.pad = 1.6f + FixedRand(index, 9) * 0.35f;
+            p.position.y += 0.12f + Rand(index, 17) * 0.25f;
+            p.velocity.y = lerp(3.0f, 6.8f, Rand(index, 18));
+            float grainSize = lerp(0.06f, 0.15f, FixedRand(index, 16));
+            p.scale = float3(grainSize * 2.4f, grainSize, 0.90f);
         }
         return;
     }
 
-    // 立体的な螺旋回転（角速度＋漏斗の縁に沿った軌道）
+    // 3D螺旋回転（角速度＋漏斗の縁に沿ったXZ軌道）
     float swirlSpeed = lerp(11.5f, 6.2f, hNorm) + FixedRand(index, 19) * 3.5f;
     float swirlAngle = t * swirlSpeed + phase * 0.41f + hNorm * 6.5f;
-    float radialRatio = lerp(0.12f, 1.05f, FixedRand(index, 20));
+    float radialRatio = lerp(0.15f, 1.05f, FixedRand(index, 20));
     float orbitRadius = funnelRadius * radialRatio;
     float targetX = spineX + cos(swirlAngle) * orbitRadius;
-    float depthZ = sin(swirlAngle); // -1(奥) ~ +1(手前)
+    float targetZ = spineZ + sin(swirlAngle) * orbitRadius;
 
     // 中心軸への強い吸引＋螺旋軌道への追従＋上空の横風による吹き流し
-    float attractStrength = (absDx < pullRange) ? lerp(11.0f, 4.5f, hNorm) : 2.2f;
+    float attractStrength = (radialDist < pullRange) ? lerp(11.0f, 4.5f, hNorm) : 2.2f;
     float windDrift = gCSConstant.wind * (0.18f + 0.85f * pow(hNorm, 1.4f));
     float desiredVx = (targetX - p.position.x) * attractStrength + windDrift;
+    float desiredVz = (targetZ - p.position.z) * attractStrength;
     p.velocity.x += (desiredVx - p.velocity.x) * 6.5f * dt;
+    p.velocity.z += (desiredVz - p.velocity.z) * 6.5f * dt;
 
-    // 強力な上昇気流で下から上へ巻き上げる
-    float coreFactor = saturate(1.0f - absDx / max(pullRange, 1.0f));
-    float upSpeed = lerp(260.0f, 880.0f, coreFactor) * lerp(0.75f, 1.35f, FixedRand(index, 21));
+    // 強力な上昇気流で下から上（+Y方向）へ巻き上げる
+    float coreFactor = saturate(1.0f - radialDist / max(pullRange, 0.1f));
+    float upSpeed = lerp(4.2f, 13.5f, coreFactor) * lerp(0.75f, 1.35f, FixedRand(index, 21));
     if (layer == 0u)
     {
         upSpeed *= 0.65f;
     }
-    float desiredVy = -upSpeed + sin(t * 4.0f + phase) * 55.0f;
+    float desiredVy = upSpeed + sin(t * 4.0f + phase) * 0.9f;
     p.velocity.y += (desiredVy - p.velocity.y) * 5.0f * dt;
-
-    // 奥行きに応じた明暗・サイズ感の演出
-    if (layer >= 2u)
-    {
-        float depthScale = lerp(0.75f, 1.30f, depthZ * 0.5f + 0.5f);
-        float baseGrain = lerp(2.8f, 6.8f, FixedRand(index, 16)) * depthScale;
-        p.scale.x = baseGrain * 2.5f;
-        p.scale.y = baseGrain;
-        p.position.z = atan2(p.velocity.y, p.velocity.x);
-    }
-    else
-    {
-        p.position.z += swirlSpeed * 0.12f * dt;
-    }
 }
 
 // スペースキー押下中の花吹雪のつむじ風演出（モード2:花びら）
@@ -502,6 +694,7 @@ void ApplyStormTornado(inout ParticleForGPU p, uint index, uint layer)
     p.velocity.x += (desiredVx - p.velocity.x) * 7.5f * dt;
 
     float upSpeed = lerp(340.0f, 960.0f, FixedRand(index, 44));
+    
     if (layer == 0u)
     {
         upSpeed *= 0.6f;
@@ -697,61 +890,69 @@ void Emit(inout ParticleForGPU p, uint index, bool fill)
     p.position.z = 0.0f;
     p.velocity.z = 0.0f;
 
-    if (gCSConstant.mode == 1) // 砂漠・砂嵐: 4層構造で砂煙・飛翔砂・堆積砂を表現
+    if (gCSConstant.mode == 1) // 砂漠・砂嵐: 3D空間4層構造で砂煙・飛翔砂・堆積砂を表現
     {
         uint layer = GetDesertLayer(index);
+        float rz = Rand(index, 11);
+        float halfX = 18.0f;
+        float halfZ = 18.0f;
+        float baseGround = gCSConstant.groundY;
+        float skyHeight = 10.5f;
+        float zPos = lerp(-halfZ, halfZ, rz);
 
         if (layer == 0u)
         {
-            // 層0: 遠景〜中景を覆う巨大な砂煙（柔らかく薄い）
-            float s = lerp(gCSConstant.sizeMax * 1.4f, gCSConstant.sizeMax * 2.8f, Rand(index, 1));
-            p.position.xy = float2(fill ? rx * (W + s) - s * 0.5f : -s * 0.6f, ry * H);
-            p.velocity = float3(speed * lerp(0.35f, 0.55f, Rand(index, 7)), (Rand(index, 8) - 0.5f) * 35.0f, 0.0f);
+            // 層0: 遠景〜中景を覆う巨大な3D砂煙（柔らかく薄い）
+            float s = lerp(gCSConstant.sizeMax * 1.4f, gCSConstant.sizeMax * 2.6f, Rand(index, 1));
+            float xPos = fill ? lerp(-halfX, halfX, rx) : (-halfX - s * 0.5f);
+            float yPos = baseGround + ry * skyHeight;
+            p.position = float3(xPos, yPos, zPos);
+            p.velocity = float3(speed * lerp(0.35f, 0.55f, Rand(index, 7)), (Rand(index, 8) - 0.5f) * 0.6f, (Rand(index, 12) - 0.5f) * 0.6f);
             p.scale = float3(s * 1.25f, s * 0.9f * gCSConstant.stretch, col.a * 0.28f);
-            p.position.z = Rand(index, 10) * 6.283185f; // 初期回転角
             p.pad = 1.0f + grainSeed * 0.45f; // 1.0~1.45: 柔らかい砂煙シェーダー
         }
         else if (layer == 1u)
         {
-            // 層1: 地表付近〜中層をうねる砂塵の帯（下部に濃く分布）
-            float yBias = pow(ry, 0.72f);
-            float s = lerp(gCSConstant.sizeMin * 2.2f, gCSConstant.sizeMax * 1.15f, Rand(index, 1));
-            p.position.xy = float2(fill ? rx * (W + s) - s * 0.5f : -s * 0.6f, yBias * H);
-            p.velocity = float3(speed * lerp(0.75f, 1.15f, Rand(index, 7)), (Rand(index, 8) - 0.55f) * 60.0f, 0.0f);
-            p.scale = float3(s * 1.6f, s * 0.65f * gCSConstant.stretch, col.a * 0.50f);
-            p.position.z = (Rand(index, 10) - 0.5f) * 0.5f;
+            // 層1: 地表付近〜中層をうねる3D砂塵の帯（下部に濃く分布）
+            float yBias = pow(ry, 1.45f);
+            float s = lerp(gCSConstant.sizeMin * 2.0f, gCSConstant.sizeMax * 1.15f, Rand(index, 1));
+            float xPos = fill ? lerp(-halfX, halfX, rx) : (-halfX - s * 0.5f);
+            float yPos = GetDuneSurfaceY3D(xPos, zPos) + yBias * (skyHeight * 0.65f);
+            p.position = float3(xPos, yPos, zPos);
+            p.velocity = float3(speed * lerp(0.75f, 1.15f, Rand(index, 7)), (Rand(index, 8) - 0.45f) * 0.9f, (Rand(index, 12) - 0.5f) * 0.9f);
+            p.scale = float3(s * 1.6f, s * 0.65f * gCSConstant.stretch, col.a * 0.48f);
             p.pad = 1.0f + grainSeed * 0.45f; // 1.0~1.45: 柔らかい砂煙シェーダー
         }
         else if (layer == 2u)
         {
-            // 層2: 空中を吹き飛び、地面に落ちると積もる砂粒
-            float yBias = pow(ry, 0.68f);
-            float grainSize = lerp(2.4f, 6.8f, Rand(index, 1) * Rand(index, 1));
+            // 層2: 3D空間を吹き飛び、砂丘に落ちると積もる砂粒
+            float yBias = pow(ry, 1.55f);
+            float grainSize = lerp(0.05f, 0.13f, Rand(index, 1) * Rand(index, 1));
             float fastSpeed = speed * lerp(1.15f, 2.15f, Rand(index, 7));
-            float streak = clamp(fastSpeed / 260.0f, 1.5f, 5.5f) * gCSConstant.stretch;
-            p.position.xy = float2(fill ? rx * W : -grainSize * streak, yBias * H);
-            p.velocity = float3(fastSpeed, (Rand(index, 8) - 0.55f) * fastSpeed * 0.22f, 0.0f);
+            float streak = clamp(fastSpeed / 4.5f, 1.5f, 4.5f) * gCSConstant.stretch;
+            float xPos = fill ? lerp(-halfX, halfX, rx) : (-halfX - grainSize * streak);
+            float yPos = GetDuneSurfaceY3D(xPos, zPos) + yBias * (skyHeight * 0.75f);
+            p.position = float3(xPos, yPos, zPos);
+            p.velocity = float3(fastSpeed, (Rand(index, 8) - 0.45f) * fastSpeed * 0.22f, (Rand(index, 12) - 0.5f) * fastSpeed * 0.25f);
             p.scale = float3(grainSize * streak, grainSize, min(col.a * 1.35f, 0.95f));
-            p.position.z = 0.0f;
             p.color.rgb = lerp(p.color.rgb, float3(1.0f, 0.92f, 0.76f), 0.35f);
             p.pad = 1.52f + grainSeed * 0.45f; // 1.52~1.97: 砂粒シェーダー
         }
         else
         {
-            // 層3: 地面に貯まっている砂場（砂丘の層を形成）
-            float xPos = rx * (W + 40.0f) - 20.0f;
-            float depositY = GetParticleDepositY(index, xPos, W, H);
-            float clumpW = lerp(14.0f, 34.0f, Rand(index, 1));
-            float clumpH = clumpW * lerp(0.38f, 0.62f, Rand(index, 7));
-            p.position.xy = float2(xPos, depositY);
-            p.velocity = float3(0.0f, 0.0f, 1.0f); // 1.0 = 地面に堆積中
+            // 層3: 地面に貯まっている3D砂場（XZ平面に広がる砂丘の層を形成）
+            float xPos = lerp(-halfX, halfX, rx);
+            float depositY = GetParticleDepositY3D(index, xPos, zPos);
+            float clumpW = lerp(0.32f, 0.78f, Rand(index, 1));
+            float clumpH = clumpW * lerp(0.45f, 0.72f, Rand(index, 7));
+            p.position = float3(xPos, depositY, zPos);
+            p.velocity = float3(0.0f, 0.0f, 0.0f);
             p.scale = float3(clumpW, clumpH, min(col.a * 1.45f, 0.92f));
-            p.position.z = (Rand(index, 10) - 0.5f) * 0.25f;
             p.lifeTime = lerp(18.0f, 35.0f, Rand(index, 6));
-            // 地表の砂は深さに応じて陰影をつける
-            float depthShade = lerp(1.05f, 0.82f, FixedRand(index, 13));
+            // 地表の砂は深さと起伏に応じて陰影をつける
+            float depthShade = lerp(1.05f, 0.80f, FixedRand(index, 13));
             p.color.rgb = lerp(p.color.rgb, float3(0.95f, 0.83f, 0.60f), 0.4f) * depthShade;
-            p.pad = 1.52f + grainSeed * 0.45f;
+            p.pad = 1.05f + grainSeed * 0.45f; // 1.05~1.50: 堆積砂状態
         }
     }
     else if (gCSConstant.mode == 2) // 花びら: 遠景光粒・舞う花びら・地面の絨毯の3層構造
@@ -934,27 +1135,34 @@ bool Step(inout ParticleForGPU p, uint index)
     {
         uint layer = GetDesertLayer(index);
         bool isTornado = gCSConstant.tornado > 0.5f;
+        bool isSettled = (layer >= 2u && p.pad < 1.51f);
+        float halfX = 18.5f;
+        float halfZ = 18.5f;
+        float topY = gCSConstant.groundY + 12.0f;
 
-        // スペースキー押下中: 竜巻による渦巻き上昇気流
+        // スペースキー押下中: 3D竜巻による渦巻き上昇気流
         if (isTornado)
         {
             ApplyTornado(p, index, layer);
-            if (p.velocity.z > 0.5f)
+            if (layer >= 2u && p.pad < 1.51f)
             {
-                // 竜巻圏外の堆積砂でもマウス移動には反応する
+                // 竜巻圏外の堆積砂でもマウス移動やplayerモデルには反応する
                 ApplyMouseToSettledSand(p, index);
+                ApplyDesertModelCollision(p, index, layer);
                 return false;
             }
-            p.position.xy += p.velocity.xy * dt;
-            return p.position.y < -220.0f || p.position.x < -350.0f || p.position.x > W + 350.0f;
+            p.position += p.velocity * dt;
+            ApplyDesertModelCollision(p, index, layer);
+            return p.position.y > topY + 2.0f || abs(p.position.x) > halfX + 4.0f || abs(p.position.z) > halfZ + 4.0f;
         }
 
-        // 地面に貯まっている砂の処理
-        if (p.velocity.z > 0.5f)
+        // 地面に貯まっている3D砂場の処理
+        if (isSettled)
         {
-            // マウスが砂場で移動すると砂が反応して舞い上がる
+            // マウスやplayerモデルが砂場に触れると砂が反応して舞い上がる
             ApplyMouseToSettledSand(p, index);
-            if (p.velocity.z > 0.5f)
+            ApplyDesertModelCollision(p, index, layer);
+            if (p.pad < 1.51f)
             {
                 // 堆積中は寿命の進行を緩やかにして砂場を長く維持する
                 p.currentTime -= dt * 0.75f;
@@ -963,55 +1171,61 @@ bool Step(inout ParticleForGPU p, uint index)
         }
 
         // 突風（Gust）の周期的なうねり
-        float gust = 1.0f + 0.42f * sin(t * 0.85f) + 0.22f * sin(t * 2.13f + p.position.x * 0.002f);
-        float2 airFlow = SampleAirFlow(p.position.xy, t);
+        float gust = 1.0f + 0.42f * sin(t * 0.85f) + 0.22f * sin(t * 2.13f + p.position.x * 0.25f);
+        float3 airFlow = SampleAirFlow3D(p.position, t);
 
         if (layer == 0u)
         {
-            // 巨大な砂煙: ゆったりとした気流に乗って回転しながら流れる
-            float targetVx = gCSConstant.wind * 0.45f * gust + airFlow.x * gCSConstant.turbulence * 0.7f;
-            float targetVy = airFlow.y * gCSConstant.turbulence * 0.55f;
-            p.velocity.xy += (float2(targetVx, targetVy) - p.velocity.xy) * 1.1f * dt;
-            p.position.z += ((index % 2u == 0u) ? 0.18f : -0.18f) * dt; // ゆっくり渦回転
-            ApplyMouse(p, 0.0f, true);
-            p.position.xy += p.velocity.xy * dt;
-            float margin = p.scale.x * 0.75f + 150.0f;
-            return p.position.x > W + margin || p.position.y < -margin || p.position.y > H + margin;
+            // 巨大な3D砂煙: ゆったりとした気流に乗って3D空間を流れる
+            float3 targetV = float3(
+                gCSConstant.wind * 0.45f * gust + airFlow.x * gCSConstant.turbulence * 0.7f,
+                airFlow.y * gCSConstant.turbulence * 0.45f,
+                airFlow.z * gCSConstant.turbulence * 0.65f
+            );
+            p.velocity += (targetV - p.velocity) * 1.1f * dt;
+            ApplyDesertMouse3D(p);
+            p.position += p.velocity * dt;
+            ApplyDesertModelCollision(p, index, layer);
+            return p.position.x > halfX + 4.0f || p.position.y < gCSConstant.groundY - 2.0f || p.position.y > topY + 3.0f || abs(p.position.z) > halfZ + 4.0f;
         }
         else if (layer == 1u)
         {
-            // 中層の砂塵の帯: 突風と空間乱流で波打ちながら進む
-            float targetVx = gCSConstant.wind * 0.95f * gust + airFlow.x * gCSConstant.turbulence * 1.2f;
-            float targetVy = airFlow.y * gCSConstant.turbulence * 1.1f - 12.0f;
-            p.velocity.xy += (float2(targetVx, targetVy) - p.velocity.xy) * 1.8f * dt;
-            p.position.z = atan2(p.velocity.y, max(p.velocity.x, 1.0f)) * 0.6f; // 風向きに沿って傾く
-            ApplyMouse(p, 0.0f, true);
-            p.position.xy += p.velocity.xy * dt;
-            float margin = p.scale.x * 0.75f + 120.0f;
-            return p.position.x > W + margin || p.position.y < -margin || p.position.y > H + margin;
+            // 中層の3D砂塵の帯: 突風と空間乱流で波打ちながら進む
+            float3 targetV = float3(
+                gCSConstant.wind * 0.95f * gust + airFlow.x * gCSConstant.turbulence * 1.2f,
+                airFlow.y * gCSConstant.turbulence * 0.95f + 0.15f,
+                airFlow.z * gCSConstant.turbulence * 1.1f
+            );
+            p.velocity += (targetV - p.velocity) * 1.8f * dt;
+            ApplyDesertMouse3D(p);
+            p.position += p.velocity * dt;
+            ApplyDesertModelCollision(p, index, layer);
+            return p.position.x > halfX + 3.0f || p.position.y < gCSConstant.groundY - 2.0f || p.position.y > topY + 2.0f || abs(p.position.z) > halfZ + 3.0f;
         }
         else
         {
-            // 砂粒・舞い上がった砂: 風と重力で飛び、地面に着地すると砂場に貯まる
+            // 3D砂粒・舞い上がった砂: 風と重力（-Y方向）で飛び、砂丘に着地すると積もる
             float targetVx = gCSConstant.wind * 1.45f * gust + airFlow.x * gCSConstant.turbulence * 1.5f;
+            float targetVz = airFlow.z * gCSConstant.turbulence * 1.4f;
             p.velocity.x += (targetVx - p.velocity.x) * 2.0f * dt;
-            p.velocity.y += (240.0f + airFlow.y * gCSConstant.turbulence * 2.0f) * dt; // 重力＋乱流
-            ApplyMouse(p, 0.0f, true);
-            p.position.xy += p.velocity.xy * dt;
+            p.velocity.z += (targetVz - p.velocity.z) * 2.0f * dt;
+            p.velocity.y += (-4.2f + airFlow.y * gCSConstant.turbulence * 1.6f) * dt; // 重力＋3D乱流
+            ApplyDesertMouse3D(p);
+            p.position += p.velocity * dt;
+            ApplyDesertModelCollision(p, index, layer);
 
-            // 砂丘の堆積高さに到達したときの着地判定
-            float depositY = GetParticleDepositY(index, p.position.x, W, H);
-            if (p.position.y >= depositY && p.velocity.y > 0.0f)
+            // 3D砂丘の堆積高さに到達したときの着地判定
+            float depositY = GetParticleDepositY3D(index, p.position.x, p.position.z);
+            if (p.position.y <= depositY && p.velocity.y < 0.0f)
             {
-                // 画面内の砂場であれば一定確率で地面に貯まる（残りは跳ねて飛ぶ）
-                bool insideScreen = (p.position.x >= -10.0f && p.position.x <= W + 10.0f);
-                if (insideScreen && (layer == 3u || Rand(index, 22) < 0.55f))
+                bool insideField = (abs(p.position.x) <= 18.0f && abs(p.position.z) <= 18.0f);
+                if (insideField && (layer == 3u || Rand(index, 22) < 0.55f))
                 {
                     p.position.y = depositY;
-                    p.velocity = float3(0.0f, 0.0f, 1.0f); // 地面に堆積
-                    float clumpW = lerp(12.0f, 28.0f, FixedRand(index, 23));
-                    p.scale = float3(clumpW, clumpW * 0.48f, 0.86f);
-                    p.position.z = (FixedRand(index, 24) - 0.5f) * 0.25f;
+                    p.velocity = float3(0.0f, 0.0f, 0.0f);
+                    float clumpW = lerp(0.28f, 0.68f, FixedRand(index, 23));
+                    p.scale = float3(clumpW, clumpW * 0.55f, 0.86f);
+                    p.pad = 1.05f + FixedRand(index, 9) * 0.45f; // 堆積砂状態へ戻す
                     p.currentTime = 0.0f;
                     p.lifeTime = lerp(16.0f, 30.0f, Rand(index, 25));
                     return false;
@@ -1019,11 +1233,12 @@ bool Step(inout ParticleForGPU p, uint index)
                 else
                 {
                     p.position.y = depositY;
-                    p.velocity.y = -abs(p.velocity.y) * lerp(0.30f, 0.65f, Rand(index, 12)) - 35.0f;
+                    p.velocity.y = abs(p.velocity.y) * lerp(0.30f, 0.65f, Rand(index, 12)) + 0.55f;
                     p.velocity.x *= 0.85f;
+                    p.velocity.z *= 0.85f;
                 }
             }
-            return p.position.x > W + 140.0f || p.position.x < -140.0f || p.position.y < -180.0f;
+            return abs(p.position.x) > halfX + 2.0f || abs(p.position.z) > halfZ + 2.0f || p.position.y > topY + 2.0f;
         }
     }
 
@@ -1301,10 +1516,11 @@ void main(uint3 DTid : SV_DispatchThreadID)
     bool reset = gCSConstant.reset != 0;
     float rotAngle = 0.0f;
     float2 drawScale = p.scale.xy;
+    float drawScaleZ = 1.0f;
 
     if (gCSConstant.mode == 0)
     {
-        // ===== 既存の演出(従来どおり) =====
+        // ===== 既存の演出(3Dモデル描画 + 3D当たり判定) =====
         p.currentTime += gCSConstant.deltaTime;
         p.pad = 0.0f;
         if (reset || p.currentTime >= p.lifeTime)
@@ -1332,11 +1548,15 @@ void main(uint3 DTid : SV_DispatchThreadID)
             }
 
             p.position += p.velocity * gCSConstant.deltaTime;
+
+            // 3Dモデルパーティクルの当たり判定
+            Resolve3DCollision(p);
         }
 
         // 透明度フェードアウト
         p.color.a = 1.0f - (p.currentTime / p.lifeTime);
         drawScale = p.scale.xy;
+        drawScaleZ = p.scale.z;
     }
     else if (index >= gCSConstant.activeCount)
     {
@@ -1486,24 +1706,28 @@ void main(uint3 DTid : SV_DispatchThreadID)
         }
         else
         {
-            // 砂漠モード: 出現・消滅を滑らかにフェード
+            // 砂漠モード: 出現・消滅を滑らかにフェード（p.position.zは3DのZ座標として保持）
             fade = saturate(min(t, p.lifeTime - t) / 0.8f);
             uint layer = GetDesertLayer(index);
-            if (p.velocity.z > 0.5f)
+            if (layer >= 2u && p.pad < 1.51f)
             {
-                rotAngle = p.position.z;
+                rotAngle = (FixedRand(index, 10) - 0.5f) * 0.25f;
             }
             else if (layer >= 2u)
             {
                 // 飛翔中の砂粒は進行方向に傾けてスピード感を出す
-                rotAngle = atan2(p.velocity.y, p.velocity.x);
+                float horizSpeed = max(length(p.velocity.xz), 0.001f);
+                rotAngle = atan2(p.velocity.y, horizSpeed);
             }
             else
             {
-                rotAngle = p.position.z;
+                float dirSign = (index % 2u == 0u) ? 1.0f : -1.0f;
+                rotAngle = FixedRand(index, 10) * 6.283185f + gCSConstant.time * 0.18f * dirSign;
             }
         }
-        p.color.a = p.scale.z * fade;
+
+        // 基準アルファとフェード値を出力アルファに反映
+        p.color.a = saturate(p.scale.z * fade);
     }
 
     // 行列計算（Scale * RotateZ * Billboard * Translate）
@@ -1511,7 +1735,7 @@ void main(uint3 DTid : SV_DispatchThreadID)
     {
         drawScale.x, 0, 0, 0,
         0, drawScale.y, 0, 0,
-        0, 0, 1.0f, 0,
+        0, 0, drawScaleZ, 0,
         0, 0, 0, 1
     };
 

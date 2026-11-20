@@ -1,6 +1,7 @@
 #include "ModelDraw.h"
 #include "ModelLoader.h"
 #include "Engine/3d/DebugCamera.h"
+#include "Engine/3d/LightManger.h"
 #include "Engine/Base/BlendManager.h"
 #include <cassert>
 
@@ -10,6 +11,9 @@ ID3D12Resource* ModelDraw::sDirectionalLightResource_ = nullptr;
 void ModelDraw::Initialize(ID3D12GraphicsCommandList* commandList, ID3D12Resource* directionalLightResource) {
 	sCommandList_ = commandList;
 	sDirectionalLightResource_ = directionalLightResource;
+	if (directionalLightResource) {
+		LightManger::GetInstance()->SetExternalDirectionalLightResource(directionalLightResource);
+	}
 }
 
 void ModelDraw::SetCommandList(ID3D12GraphicsCommandList* commandList) {
@@ -18,6 +22,7 @@ void ModelDraw::SetCommandList(ID3D12GraphicsCommandList* commandList) {
 
 void ModelDraw::SetDirectionalLightResource(ID3D12Resource* lightResource) {
 	sDirectionalLightResource_ = lightResource;
+	LightManger::GetInstance()->SetExternalDirectionalLightResource(lightResource);
 }
 
 void ModelDraw::PreDraw() {
@@ -31,6 +36,9 @@ void ModelDraw::PostDraw() {
 void ModelDraw::Draw(Model* model, const struct Transform& transform, const DebugCamera& camera, D3D12_GPU_DESCRIPTOR_HANDLE overrideTexHandle) {
 	if (!model) { return; }
 	assert(sCommandList_ && "ModelDraw::sCommandList_ が設定されていません。");
+
+	// LightManger に現在のカメラワールド座標を転送
+	LightManger::GetInstance()->SetCameraPosition(camera.GetTranslation());
 
 	// Transform と Camera から行列を更新計算
 	Matrix4x4 worldMatrix = MakeAffineMatrix(transform.scale, transform.rotate, transform.translate);
@@ -58,11 +66,10 @@ void ModelDraw::Draw(Model* model, const struct Transform& transform, const Debu
 
 		// 定数バッファおよびディスクリプタテーブルの設定
 		sCommandList_->SetGraphicsRootConstantBufferView(0, inst.materialResource->GetGPUVirtualAddress());
-		if (sDirectionalLightResource_) {
-			sCommandList_->SetGraphicsRootConstantBufferView(1, sDirectionalLightResource_->GetGPUVirtualAddress());
-		}
 		sCommandList_->SetGraphicsRootConstantBufferView(2, inst.wvpResource->GetGPUVirtualAddress());
 		sCommandList_->SetGraphicsRootDescriptorTable(3, drawTexHandle);
+		LightManger::GetInstance()->Bind(sCommandList_);
+
 		sCommandList_->IASetVertexBuffers(0, 1, &inst.vertexBufferView);
 		sCommandList_->DrawInstanced(inst.vertexCount, 1, 0, 0);
 	}
@@ -84,11 +91,10 @@ void ModelDraw::Draw(Model* model, D3D12_GPU_DESCRIPTOR_HANDLE overrideTexHandle
 		}
 
 		sCommandList_->SetGraphicsRootConstantBufferView(0, inst.materialResource->GetGPUVirtualAddress());
-		if (sDirectionalLightResource_) {
-			sCommandList_->SetGraphicsRootConstantBufferView(1, sDirectionalLightResource_->GetGPUVirtualAddress());
-		}
 		sCommandList_->SetGraphicsRootConstantBufferView(2, inst.wvpResource->GetGPUVirtualAddress());
 		sCommandList_->SetGraphicsRootDescriptorTable(3, drawTexHandle);
+		LightManger::GetInstance()->Bind(sCommandList_);
+
 		sCommandList_->IASetVertexBuffers(0, 1, &inst.vertexBufferView);
 		sCommandList_->DrawInstanced(inst.vertexCount, 1, 0, 0);
 	}

@@ -163,6 +163,7 @@ copy "$(WindowsSdkDir)bin\$(TargetPlatformVersion)\x64\dxil.dll" "$(TargetDir)dx
     <ClCompile Include="Engine\2d\ImGuiManager.cpp" />
     <ClCompile Include="Engine\2d\TextureManager.cpp" />
     <ClCompile Include="Engine\3d\DebugCamera.cpp" />
+    <ClCompile Include="Engine\3d\LightManger.cpp" />
     <ClCompile Include="Engine\3d\ModelDraw.cpp" />
     <ClCompile Include="Engine\3d\ModelLoader.cpp" />
     <ClCompile Include="Engine\audio\Sound.cpp" />
@@ -191,6 +192,7 @@ copy "$(WindowsSdkDir)bin\$(TargetPlatformVersion)\x64\dxil.dll" "$(TargetDir)dx
     <ClInclude Include="Engine\2d\ImGuiManager.h" />
     <ClInclude Include="Engine\2d\TextureManager.h" />
     <ClInclude Include="Engine\3d\DebugCamera.h" />
+    <ClInclude Include="Engine\3d\LightManger.h" />
     <ClInclude Include="Engine\3d\ModelDraw.h" />
     <ClInclude Include="Engine\3d\ModelLoader.h" />
     <ClInclude Include="Engine\audio\Sound.h" />

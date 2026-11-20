@@ -3,6 +3,7 @@
 #include "Engine/2d/ImGuiManager.h"
 #include "Engine/Base/SrvManager.h"
 #include <algorithm>
+#include <cmath>
 #include <cstdlib>
 
 namespace {
@@ -96,10 +97,38 @@ static Microsoft::WRL::ComPtr<ID3D12Resource> CreateGPUBufferResource(ID3D12Devi
 	return resource;
 }
 
+// CPU読み取り用の READBACK ヒープバッファ作成関数
+static Microsoft::WRL::ComPtr<ID3D12Resource> CreateReadbackBufferResource(ID3D12Device* device, size_t sizeInBytes) {
+	D3D12_HEAP_PROPERTIES heapProps{};
+	heapProps.Type = D3D12_HEAP_TYPE_READBACK;
+
+	D3D12_RESOURCE_DESC resDesc{};
+	resDesc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+	resDesc.Width = sizeInBytes;
+	resDesc.Height = 1;
+	resDesc.DepthOrArraySize = 1;
+	resDesc.MipLevels = 1;
+	resDesc.SampleDesc.Count = 1;
+	resDesc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+
+	Microsoft::WRL::ComPtr<ID3D12Resource> resource = nullptr;
+	HRESULT hr = device->CreateCommittedResource(
+		&heapProps,
+		D3D12_HEAP_FLAG_NONE,
+		&resDesc,
+		D3D12_RESOURCE_STATE_COPY_DEST,
+		nullptr,
+		IID_PPV_ARGS(&resource)
+	);
+	assert(SUCCEEDED(hr));
+	return resource;
+}
+
 Particle::~Particle() {
 	if (srvManager_ && hasDescriptors_) {
 		srvManager_->Free(uavIndex_);
 		srvManager_->Free(srvIndex_);
+		srvManager_->Free(hitCountUavIndex_);
 		hasDescriptors_ = false;
 	}
 }
@@ -117,7 +146,10 @@ void Particle::Initialize(
 	CreateRootSignatureAndPSO(device, dxcUtils, dxcCompiler, dxcIncludeHandler);
 	CreateComputePipeline(device, dxcUtils, dxcCompiler, dxcIncludeHandler);
 
-	// 2. 板ポリゴン頂点データの作成
+	// 2. 3Dモデルリソースの読み込み (Resources/particle/particle.obj)
+	model_ = Model::CreateFromOBJ("particle", true);
+
+	// フォールバック用頂点データの作成
 	std::vector<VertexData> vertices = {
 		{ {  0.5f,  0.5f, 0.0f, 1.0f }, 0.0f, 0.0f, { 0.0f, 0.0f, 1.0f } },
 		{ { -0.5f,  0.5f, 0.0f, 1.0f }, 1.0f, 0.0f, { 0.0f, 0.0f, 1.0f } },
@@ -157,9 +189,21 @@ void Particle::Initialize(
 	srvIndex_ = srvManager->Allocate();
 	srvManager->CreateSRVforStructuredBuffer(srvIndex_, particleBufferResource_.Get(), kNumMaxInstance, sizeof(ParticleForGPU));
 	srvHandleGPU_ = srvManager->GetGPUDescriptorHandle(srvIndex_);
+
+	// 6. 当たり判定ヒットカウンタ用バッファの確保
+	hitCountBufferResource_ = CreateGPUBufferResource(device, sizeof(uint32_t));
+	hitCountZeroResource_ = CreateBufferResource(device, sizeof(uint32_t));
+	uint32_t* zeroPtr = nullptr;
+	hitCountZeroResource_->Map(0, nullptr, reinterpret_cast<void**>(&zeroPtr));
+	*zeroPtr = 0;
+	hitCountReadbackResource_ = CreateReadbackBufferResource(device, sizeof(uint32_t));
+
+	hitCountUavIndex_ = srvManager->Allocate();
+	srvManager->CreateUAVforStructuredBuffer(hitCountUavIndex_, hitCountBufferResource_.Get(), 1, sizeof(uint32_t));
+	hitCountUavHandleGPU_ = srvManager->GetGPUDescriptorHandle(hitCountUavIndex_);
 	hasDescriptors_ = true;
 
-	// 6. 演出プリセット(無ければ既定値でJSONを書き出す)
+	// 7. 演出プリセット(無ければ既定値でJSONを書き出す)
 	InitDefaultPresets();
 	if (!LoadPresets(kPresetPath)) {
 		SavePresets(kPresetPath);
@@ -180,7 +224,13 @@ void Particle::CreateComputePipeline(
 	descriptorRange[0].RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_UAV;
 	descriptorRange[0].OffsetInDescriptorsFromTableStart = D3D12_DESCRIPTOR_RANGE_OFFSET_APPEND;
 
-	D3D12_ROOT_PARAMETER rootParameters[2] = {};
+	D3D12_DESCRIPTOR_RANGE descriptorRangeHitCount[1] = {};
+	descriptorRangeHitCount[0].BaseShaderRegister = 1; // u1
+	descriptorRangeHitCount[0].NumDescriptors = 1;
+	descriptorRangeHitCount[0].RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_UAV;
+	descriptorRangeHitCount[0].OffsetInDescriptorsFromTableStart = D3D12_DESCRIPTOR_RANGE_OFFSET_APPEND;
+
+	D3D12_ROOT_PARAMETER rootParameters[3] = {};
 	// Root[0]: CS ConstantBuffer (b0)
 	rootParameters[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_CBV;
 	rootParameters[0].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
@@ -191,6 +241,12 @@ void Particle::CreateComputePipeline(
 	rootParameters[1].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
 	rootParameters[1].DescriptorTable.pDescriptorRanges = descriptorRange;
 	rootParameters[1].DescriptorTable.NumDescriptorRanges = 1;
+
+	// Root[2]: UAV Descriptor Table (u1: 当たり判定ヒットカウンタ)
+	rootParameters[2].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+	rootParameters[2].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
+	rootParameters[2].DescriptorTable.pDescriptorRanges = descriptorRangeHitCount;
+	rootParameters[2].DescriptorTable.NumDescriptorRanges = 1;
 
 	D3D12_ROOT_SIGNATURE_DESC rootSignatureDesc{};
 	rootSignatureDesc.pParameters = rootParameters;
@@ -327,6 +383,17 @@ void Particle::CreateRootSignatureAndPSO(
 }
 
 void Particle::Update(ID3D12GraphicsCommandList* commandList, const Matrix4x4& viewMatrix, const Matrix4x4& projectionMatrix) {
+	// 前フレームでGPUが書き出した当たり判定ヒット数を読み取る
+	if (!isFirstUpdate_ && hitCountReadbackResource_) {
+		uint32_t* mappedCount = nullptr;
+		D3D12_RANGE readRange{ 0, sizeof(uint32_t) };
+		if (SUCCEEDED(hitCountReadbackResource_->Map(0, &readRange, reinterpret_cast<void**>(&mappedCount)))) {
+			collisionHitCount_ = *mappedCount;
+			D3D12_RANGE emptyRange{ 0, 0 };
+			hitCountReadbackResource_->Unmap(0, &emptyRange);
+		}
+	}
+
 	// 約0.5秒ごとにJSONの更新を確認(ホットリロード)
 	if (hotReload_ && frame_ % 30 == 0) {
 		CheckHotReload();
@@ -352,14 +419,14 @@ void Particle::Update(ID3D12GraphicsCommandList* commandList, const Matrix4x4& v
 	// 定数バッファの更新
 	const int safeMode = std::clamp(mode_, 0, 5);
 	const ParticlePreset& pr = presets_[safeMode];
-	if (safeMode == 0) {
+	if (safeMode == 0 || safeMode == 1) {
 		csConstantData_->viewProjection = Multiply(viewMatrix, projectionMatrix);
 
 		Matrix4x4 billboard = MakeIdentity4x4();
 		for (int i = 0; i < 3; ++i)
 			for (int j = 0; j < 3; ++j)
 				billboard.m[i][j] = viewMatrix.m[j][i];
-		csConstantData_->billboard = useBillboard_ ? billboard : MakeIdentity4x4();
+		csConstantData_->billboard = billboard;
 	}
 	else {
 		// 画面ピクセル座標(左上原点)をそのままクリップ空間へ。zは0.5固定(背景は0.99)
@@ -390,7 +457,7 @@ void Particle::Update(ID3D12GraphicsCommandList* commandList, const Matrix4x4& v
 	csConstantData_->fieldMin = useField_ ? accelerationField_.area.min : Vector3{ 1e10f, 1e10f, 1e10f };
 	csConstantData_->fieldMax = useField_ ? accelerationField_.area.max : Vector3{ -1e10f, -1e10f, -1e10f };
 
-	// モード1~4用パラメータ
+	// モード1~5用パラメータ
 	csConstantData_->mode = static_cast<uint32_t>(safeMode);
 	csConstantData_->frame = frame_;
 	csConstantData_->activeCount = static_cast<uint32_t>(std::clamp(pr.count, 0, static_cast<int>(kNumMaxInstance)));
@@ -400,24 +467,78 @@ void Particle::Update(ID3D12GraphicsCommandList* commandList, const Matrix4x4& v
 	csConstantData_->screenH = static_cast<float>(WinApp::kWindowHeight);
 	csConstantData_->mouseX = mouseX_;
 	csConstantData_->mouseY = mouseY_;
-	csConstantData_->mouseRadius = pr.mouseRadius;
-	csConstantData_->mouseForce = pr.mouseForce;
 	csConstantData_->mouseDown = mouseDown_ ? 1.0f : 0.0f;
 	csConstantData_->time = time_;
 	csConstantData_->colorA = pr.colorA;
 	csConstantData_->colorB = pr.colorB;
-	csConstantData_->sizeMin = pr.sizeMin;
-	csConstantData_->sizeMax = std::max(pr.sizeMax, pr.sizeMin);
 	csConstantData_->lifeMin = std::max(pr.lifeMin, 0.1f); // 0だと毎フレーム作り直しになる
 	csConstantData_->lifeMax = std::max(pr.lifeMax, csConstantData_->lifeMin);
-	csConstantData_->speedMin = pr.speedMin;
-	csConstantData_->speedMax = std::max(pr.speedMax, pr.speedMin);
-	csConstantData_->wind = pr.wind;
-	csConstantData_->turbulence = pr.turbulence;
 	csConstantData_->stretch = pr.stretch;
 	csConstantData_->tornado = tornado_ ? 1.0f : 0.0f;
-	csConstantData_->mouseVelX = mouseVelX;
-	csConstantData_->mouseVelY = mouseVelY;
+
+	if (safeMode == 1) {
+		// 砂漠モードは3Dワールド空間座標系で動作させるためワールド単位に換算
+		csConstantData_->mouseRadius = pr.mouseRadius * 0.022f;
+		csConstantData_->mouseForce = pr.mouseForce * 0.004f;
+		csConstantData_->sizeMin = pr.sizeMin * 0.022f;
+		csConstantData_->sizeMax = std::max(pr.sizeMax, pr.sizeMin) * 0.022f;
+		csConstantData_->speedMin = pr.speedMin * 0.016f;
+		csConstantData_->speedMax = std::max(pr.speedMax, pr.speedMin) * 0.016f;
+		csConstantData_->wind = pr.wind * 0.016f;
+		csConstantData_->turbulence = pr.turbulence * 0.016f;
+		csConstantData_->mouseVelX = mouseVelX * 0.016f;
+		csConstantData_->mouseVelY = mouseVelY * 0.016f;
+	}
+	else {
+		csConstantData_->mouseRadius = pr.mouseRadius;
+		csConstantData_->mouseForce = pr.mouseForce;
+		csConstantData_->sizeMin = pr.sizeMin;
+		csConstantData_->sizeMax = std::max(pr.sizeMax, pr.sizeMin);
+		csConstantData_->speedMin = pr.speedMin;
+		csConstantData_->speedMax = std::max(pr.speedMax, pr.speedMin);
+		csConstantData_->wind = pr.wind;
+		csConstantData_->turbulence = pr.turbulence;
+		csConstantData_->mouseVelX = mouseVelX;
+		csConstantData_->mouseVelY = mouseVelY;
+	}
+
+	// 3Dモデルパーティクルの当たり判定パラメータ転送
+	csConstantData_->colliderSphereCenter = collider_.sphere.center;
+	csConstantData_->colliderSphereRadius = collider_.sphere.radius;
+	csConstantData_->colliderAABBMin = collider_.aabb.min;
+	csConstantData_->particleRadius = collider_.particleRadius;
+	csConstantData_->colliderAABBMax = collider_.aabb.max;
+	csConstantData_->restitution = collider_.restitution;
+	csConstantData_->groundY = collider_.groundY;
+	uint32_t flags = 0;
+	if (collider_.useSphere) { flags |= 1u; }
+	if (collider_.useAABB) { flags |= 2u; }
+	if (collider_.useGround) { flags |= 4u; }
+	csConstantData_->collisionFlags = flags;
+
+	// 砂漠モードのモデル当たり判定パラメータ転送
+	csConstantData_->modelColliderCenter = desertModelColliderCenter_;
+	csConstantData_->modelColliderRadius = desertModelColliderRadius_;
+	csConstantData_->modelColliderActive = desertModelColliderActive_ ? 1u : 0u;
+
+	// 砂漠モードの3D空間マウスパラメータ転送
+	csConstantData_->desertMouseWorldPos = desertMouseWorldPos_;
+	csConstantData_->desertMouseActive = desertMouseActive_ ? 1.0f : 0.0f;
+
+	// 0. ヒットカウンタバッファを 0 にリセット
+	D3D12_RESOURCE_BARRIER hitBarrier{};
+	hitBarrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+	hitBarrier.Transition.pResource = hitCountBufferResource_.Get();
+	hitBarrier.Transition.StateBefore = isFirstUpdate_ ? D3D12_RESOURCE_STATE_COMMON : D3D12_RESOURCE_STATE_COPY_SOURCE;
+	hitBarrier.Transition.StateAfter = D3D12_RESOURCE_STATE_COPY_DEST;
+	hitBarrier.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+	commandList->ResourceBarrier(1, &hitBarrier);
+
+	commandList->CopyBufferRegion(hitCountBufferResource_.Get(), 0, hitCountZeroResource_.Get(), 0, sizeof(uint32_t));
+
+	hitBarrier.Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_DEST;
+	hitBarrier.Transition.StateAfter = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
+	commandList->ResourceBarrier(1, &hitBarrier);
 
 	// 1. リソースバリア: 初回は COMMON から UNORDERED_ACCESS へ遷移させる
 	D3D12_RESOURCE_BARRIER barrier{};
@@ -435,6 +556,7 @@ void Particle::Update(ID3D12GraphicsCommandList* commandList, const Matrix4x4& v
 	commandList->SetPipelineState(computePipelineState_.Get());
 	commandList->SetComputeRootConstantBufferView(0, csConstantResource_->GetGPUVirtualAddress());
 	commandList->SetComputeRootDescriptorTable(1, uavHandleGPU_);
+	commandList->SetComputeRootDescriptorTable(2, hitCountUavHandleGPU_);
 
 	uint32_t numThreadGroups = (kNumMaxInstance + 1023) / 1024;
 	commandList->Dispatch(numThreadGroups, 1, 1);
@@ -443,6 +565,13 @@ void Particle::Update(ID3D12GraphicsCommandList* commandList, const Matrix4x4& v
 	barrier.Transition.StateBefore = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
 	barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
 	commandList->ResourceBarrier(1, &barrier);
+
+	// 4. ヒットカウンタを Readback バッファへコピー
+	hitBarrier.Transition.StateBefore = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
+	hitBarrier.Transition.StateAfter = D3D12_RESOURCE_STATE_COPY_SOURCE;
+	commandList->ResourceBarrier(1, &hitBarrier);
+
+	commandList->CopyBufferRegion(hitCountReadbackResource_.Get(), 0, hitCountBufferResource_.Get(), 0, sizeof(uint32_t));
 }
 
 void Particle::Draw(ID3D12GraphicsCommandList* commandList, D3D12_GPU_DESCRIPTOR_HANDLE textureSrvHandleGPU) {
@@ -453,10 +582,81 @@ void Particle::Draw(ID3D12GraphicsCommandList* commandList, D3D12_GPU_DESCRIPTOR
 
 	commandList->SetGraphicsRootConstantBufferView(0, materialResource_->GetGPUVirtualAddress());
 	commandList->SetGraphicsRootDescriptorTable(1, srvHandleGPU_);
-	commandList->SetGraphicsRootDescriptorTable(2, textureSrvHandleGPU);
 
+	// 3Dモデル (Resources/particle/particle.obj) が読み込まれている場合は3Dメッシュでインスタンシング描画
+	if (model_ && !model_->instances.empty()) {
+		for (const auto& inst : model_->instances) {
+			D3D12_GPU_DESCRIPTOR_HANDLE srvHandle = (textureSrvHandleGPU.ptr != 0)
+				? textureSrvHandleGPU
+				: inst.defaultSrvGpuHandle;
+			commandList->SetGraphicsRootDescriptorTable(2, srvHandle);
+			commandList->IASetVertexBuffers(0, 1, &inst.vertexBufferView);
+			commandList->DrawInstanced(inst.vertexCount, kNumMaxInstance, 0, 0);
+		}
+		return;
+	}
+
+	commandList->SetGraphicsRootDescriptorTable(2, textureSrvHandleGPU);
 	commandList->IASetVertexBuffers(0, 1, &vertexBufferView_);
 	commandList->DrawInstanced(6, kNumMaxInstance, 0, 0);
+}
+
+bool Particle::CheckCollisionSphere(const Vector3& posA, float radiusA, const Sphere& sphereB, Vector3* outPushBack) const {
+	Vector3 diff{
+		posA.x - sphereB.center.x,
+		posA.y - sphereB.center.y,
+		posA.z - sphereB.center.z
+	};
+	float distSq = diff.x * diff.x + diff.y * diff.y + diff.z * diff.z;
+	float minDist = radiusA + sphereB.radius;
+	if (distSq >= minDist * minDist) {
+		return false;
+	}
+
+	if (outPushBack) {
+		float dist = std::sqrt(distSq);
+		if (dist > 1e-5f) {
+			float penetration = minDist - dist;
+			outPushBack->x = (diff.x / dist) * penetration;
+			outPushBack->y = (diff.y / dist) * penetration;
+			outPushBack->z = (diff.z / dist) * penetration;
+		}
+		else {
+			*outPushBack = { 0.0f, minDist, 0.0f };
+		}
+	}
+	return true;
+}
+
+bool Particle::CheckCollisionSphereAABB(const Vector3& center, float radius, const AABB& aabb, Vector3* outPushBack) const {
+	Vector3 closest{
+		std::clamp(center.x, aabb.min.x, aabb.max.x),
+		std::clamp(center.y, aabb.min.y, aabb.max.y),
+		std::clamp(center.z, aabb.min.z, aabb.max.z)
+	};
+	Vector3 diff{
+		center.x - closest.x,
+		center.y - closest.y,
+		center.z - closest.z
+	};
+	float distSq = diff.x * diff.x + diff.y * diff.y + diff.z * diff.z;
+	if (distSq >= radius * radius) {
+		return false;
+	}
+
+	if (outPushBack) {
+		float dist = std::sqrt(distSq);
+		if (dist > 1e-5f) {
+			float penetration = radius - dist;
+			outPushBack->x = (diff.x / dist) * penetration;
+			outPushBack->y = (diff.y / dist) * penetration;
+			outPushBack->z = (diff.z / dist) * penetration;
+		}
+		else {
+			*outPushBack = { 0.0f, radius, 0.0f };
+		}
+	}
+	return true;
 }
 
 void Particle::DrawImGui() {
@@ -474,6 +674,28 @@ void Particle::DrawImGui() {
 		ImGui::DragFloat3("Acceleration", &accelerationField_.acceleration.x, 0.1f);
 		ImGui::DragFloat3("Area Min", &accelerationField_.area.min.x, 0.01f);
 		ImGui::DragFloat3("Area Max", &accelerationField_.area.max.x, 0.01f);
+	}
+	if (ImGui::CollapsingHeader("3D Particle Collision", ImGuiTreeNodeFlags_DefaultOpen)) {
+		ImGui::Text("Hit Count (Frame): %u", collisionHitCount_);
+		ImGui::DragFloat("Particle Radius", &collider_.particleRadius, 0.01f, 0.01f, 5.0f);
+		ImGui::DragFloat("Restitution", &collider_.restitution, 0.01f, 0.0f, 1.0f);
+
+		ImGui::Checkbox("Use Sphere Collider", &collider_.useSphere);
+		if (collider_.useSphere) {
+			ImGui::DragFloat3("Sphere Center", &collider_.sphere.center.x, 0.05f, -50.0f, 50.0f);
+			ImGui::DragFloat("Sphere Radius", &collider_.sphere.radius, 0.05f, 0.1f, 50.0f);
+		}
+
+		ImGui::Checkbox("Use AABB Collider", &collider_.useAABB);
+		if (collider_.useAABB) {
+			ImGui::DragFloat3("AABB Min", &collider_.aabb.min.x, 0.05f, -50.0f, 50.0f);
+			ImGui::DragFloat3("AABB Max", &collider_.aabb.max.x, 0.05f, -50.0f, 50.0f);
+		}
+
+		ImGui::Checkbox("Use Ground Collider", &collider_.useGround);
+		if (collider_.useGround) {
+			ImGui::DragFloat("Ground Y", &collider_.groundY, 0.05f, -50.0f, 50.0f);
+		}
 	}
 #endif
 }

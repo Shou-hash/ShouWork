@@ -3,6 +3,7 @@
 #include <array>
 
 class SrvManager;
+class Model;
 
 // GPU側と完全にフォーマットを合わせた構造体
 struct ParticleForGPU {
@@ -57,6 +58,26 @@ struct ParticleCSConstant {
 	float tornado;
 	float mouseVelX;
 	float mouseVelY;
+
+	// ---- 3Dモデル化後の当たり判定用パラメータ ----
+	Vector3 colliderSphereCenter;
+	float colliderSphereRadius;
+	Vector3 colliderAABBMin;
+	float particleRadius;
+	Vector3 colliderAABBMax;
+	float restitution;
+	float groundY;
+	uint32_t collisionFlags; // bit0: Sphere, bit1: AABB, bit2: Ground
+	float pad2[2];
+
+	// ---- 砂漠モードの3Dモデル当たり判定用パラメータ ----
+	Vector2 modelColliderCenter;
+	float modelColliderRadius;
+	uint32_t modelColliderActive;
+
+	// ---- 砂漠モードの3D空間マウス用パラメータ ----
+	Vector3 desertMouseWorldPos;
+	float desertMouseActive;
 };
 
 // Editorで編集し、JSONに保存・ホットリロードされる演出パラメータ(モード1~5)
@@ -91,6 +112,18 @@ struct AccelerationField {
 	AABB area;
 };
 
+// 3Dモデルパーティクルの当たり判定設定
+struct ParticleCollider {
+	Sphere sphere{ { 0.0f, 0.0f, 0.0f }, 1.0f, { 0.0f, 0.0f, 0.0f } };
+	AABB aabb{ { -1.0f, -1.0f, -1.0f }, { 1.0f, 1.0f, 1.0f } };
+	float particleRadius = 0.25f; // 3Dモデルパーティクル1粒の当たり判定半径
+	float restitution = 0.65f;    // 反発係数
+	float groundY = -2.0f;        // 床面の高さ
+	bool useSphere = true;        // 球体コライダー有効フラグ
+	bool useAABB = false;         // AABBコライダー有効フラグ
+	bool useGround = true;        // 床面コライダー有効フラグ
+};
+
 class Particle
 {
 public:
@@ -109,7 +142,7 @@ public:
 	);
 
 	void Update(ID3D12GraphicsCommandList* commandList, const Matrix4x4& viewMatrix, const Matrix4x4& projectionMatrix);
-	void Draw(ID3D12GraphicsCommandList* commandList, D3D12_GPU_DESCRIPTOR_HANDLE textureSrvHandleGPU);
+	void Draw(ID3D12GraphicsCommandList* commandList, D3D12_GPU_DESCRIPTOR_HANDLE textureSrvHandleGPU = {});
 	void DrawImGui();
 
 	// 演出モード: 0=従来(モデル+3D) / 1=砂漠 / 2=花びら / 3=嵐の夜 / 4=雪景色 / 5=サイバーパンク
@@ -121,8 +154,39 @@ public:
 	void SetTornado(bool active) { tornado_ = active; }
 	Vector4 GetBackground() const;
 
+	// 当たり判定設定・取得用メソッド
+	void SetCollider(const ParticleCollider& collider) { collider_ = collider; }
+	ParticleCollider& GetCollider() { return collider_; }
+	const ParticleCollider& GetCollider() const { return collider_; }
+	void SetColliderSphere(const Vector3& center, float radius) {
+		collider_.sphere.center = center;
+		collider_.sphere.radius = radius;
+	}
+	void SetColliderAABB(const Vector3& minPos, const Vector3& maxPos) {
+		collider_.aabb.min = minPos;
+		collider_.aabb.max = maxPos;
+	}
+	uint32_t GetCollisionHitCount() const { return collisionHitCount_; }
+
+	// 3Dモデルパーティクル用の単体当たり判定関数(球 vs 球 / 球 vs AABB)
+	bool CheckCollisionSphere(const Vector3& posA, float radiusA, const Sphere& sphereB, Vector3* outPushBack = nullptr) const;
+	bool CheckCollisionSphereAABB(const Vector3& center, float radius, const AABB& aabb, Vector3* outPushBack = nullptr) const;
+
 	bool LoadPresets(const std::string& path);
 	bool SavePresets(const std::string& path) const;
+
+	// 砂漠モード(mode == 1)のモデル当たり判定設定
+	void SetDesertModelCollider(const Vector2& center, float radius, bool active) {
+		desertModelColliderCenter_ = center;
+		desertModelColliderRadius_ = radius;
+		desertModelColliderActive_ = active;
+	}
+
+	// 砂漠モード(mode == 1)の3D空間マウス座標設定
+	void SetDesertMouseWorld(const Vector3& worldPos, bool active) {
+		desertMouseWorldPos_ = worldPos;
+		desertMouseActive_ = active;
+	}
 
 private:
 	void CreateRootSignatureAndPSO(
@@ -144,6 +208,10 @@ private:
 	);
 
 private:
+	// 3Dモデルリソース (Resources/particle/particle.obj)
+	std::shared_ptr<Model> model_ = nullptr;
+
+	// フォールバック用頂点バッファ
 	Microsoft::WRL::ComPtr<ID3D12Resource> vertexBuffer_;
 	D3D12_VERTEX_BUFFER_VIEW vertexBufferView_{};
 
@@ -158,12 +226,21 @@ private:
 	D3D12_GPU_DESCRIPTOR_HANDLE uavHandleGPU_{};
 	D3D12_GPU_DESCRIPTOR_HANDLE srvHandleGPU_{};
 
+	// 当たり判定ヒット数カウント用バッファ (GPU UAV / ZeroClear / CPU Readback)
+	Microsoft::WRL::ComPtr<ID3D12Resource> hitCountBufferResource_;
+	Microsoft::WRL::ComPtr<ID3D12Resource> hitCountZeroResource_;
+	Microsoft::WRL::ComPtr<ID3D12Resource> hitCountReadbackResource_;
+	uint32_t hitCountUavIndex_ = 0;
+	D3D12_GPU_DESCRIPTOR_HANDLE hitCountUavHandleGPU_{};
+	uint32_t collisionHitCount_ = 0;
+
 	// Compute Shader用定数バッファ
 	Microsoft::WRL::ComPtr<ID3D12Resource> csConstantResource_;
 	ParticleCSConstant* csConstantData_ = nullptr;
 
 	Emitter emitter_;
 	AccelerationField accelerationField_{ { 15.0f, 0.0f, 0.0f }, { { -1.0f, -1.0f, -1.0f }, { 1.0f, 1.0f, 1.0f } } };
+	ParticleCollider collider_{};
 	bool useBillboard_ = true;
 	bool useField_ = true;
 
@@ -194,4 +271,13 @@ private:
 	bool tornado_ = false;
 	bool hotReload_ = true;
 	std::filesystem::file_time_type lastWriteTime_{};
+
+	// 砂漠モード用モデルコライダー情報
+	Vector2 desertModelColliderCenter_{ -10000.0f, -10000.0f };
+	float desertModelColliderRadius_ = 0.0f;
+	bool desertModelColliderActive_ = false;
+
+	// 砂漠モード用3D空間マウス情報
+	Vector3 desertMouseWorldPos_{ 0.0f, -10000.0f, 0.0f };
+	bool desertMouseActive_ = false;
 };

@@ -1,3 +1,4 @@
+#define NOMINMAX
 #include "GameScene.h"
 #include "Engine/2d/ImGuiManager.h"
 #include "Engine/Base/WinApp.h"
@@ -83,7 +84,8 @@ void GameScene::InitializeResources(ID3D12Device* device, ID3D12GraphicsCommandL
 	ModelDraw::Initialize(commandList, directionalLightResource.Get());
 
 	modelEntries.push_back(Model::CreateFromOBJ("suzanne", true));
-	modelEntries.push_back(Model::CreateFromOBJ("player", true));
+	playerModel_ = Model::CreateFromOBJ("player", true);
+	modelEntries.push_back(playerModel_);
 	modelEntries.push_back(Model::CreateFromOBJ("enemy", true));
 	modelEntries.push_back(Model::CreateFromOBJ("teapot", true));
 	modelEntries.push_back(Model::CreateFromOBJ("multiMaterial", true));
@@ -299,6 +301,12 @@ void GameScene::Update() {
 	if (particle_) {
 		particle_->SetMode(sceneMode_);
 
+		// シーン上の球体(Sphere)と3Dパーティクルの当たり判定を同期
+		if (showSphere) {
+			float maxScale = std::max({ sphereTransform.scale.x, sphereTransform.scale.y, sphereTransform.scale.z });
+			particle_->SetColliderSphere(sphereTransform.translate, maxScale);
+		}
+
 		float mx = 0.0f, my = 0.0f;
 		input_->GetMousePos(mx, my);
 		bool mouseDown = input_->PushMouseLeft();
@@ -315,79 +323,175 @@ void GameScene::Update() {
 #endif
 		particle_->SetMouse(mx, my, mouseDown);
 		particle_->SetTornado(spaceDown);
-	}
 
-	transform.rotate.x = sphereRotate[0] * (std::numbers::pi_v<float> / 180.0f);
-	transform.rotate.y = sphereRotate[1] * (std::numbers::pi_v<float> / 180.0f);
-	transform.rotate.z = sphereRotate[2] * (std::numbers::pi_v<float> / 180.0f);
+		// モード1(砂漠)ではplayerモデルの3Dワールド座標・半径を算出してパーティクルと当たり判定を同期
+		if (sceneMode_ == 1 && playerModel_ && !playerModel_->instances.empty()) {
+			auto& inst = playerModel_->instances[0];
 
-	Matrix4x4 worldMatrix = MakeAffineMatrix(transform.scale, transform.rotate, transform.translate);
-	Matrix4x4 worldViewProjectionMatrix = Multiply(worldMatrix, Multiply(viewMatrix, projectionMatrix));
-	wvpData->WVP = worldViewProjectionMatrix;
-	wvpData->World = worldMatrix;
-
-	float length = std::sqrt(uiLightDirection[0] * uiLightDirection[0] +
-		uiLightDirection[1] * uiLightDirection[1] +
-		uiLightDirection[2] * uiLightDirection[2]);
-	if (length > 0.0f) {
-		directionalLightData->direction.x = uiLightDirection[0] / length;
-		directionalLightData->direction.y = uiLightDirection[1] / length;
-		directionalLightData->direction.z = uiLightDirection[2] / length;
-	}
-	else {
-		directionalLightData->direction = { 0.0f, -1.0f, 0.0f };
-	}
-
-	uvScale.x = uiUVScale[0];
-	uvScale.y = uiUVScale[1];
-	uvRotate.z = uiUVRotate * (std::numbers::pi_v<float> / 180.0f);
-	uvTranslate.x = uiUVTranslate[0];
-	uvTranslate.y = uiUVTranslate[1];
-	materialData->uvTransform = MakeUVTransformMatrix(uvScale, uvRotate, uvTranslate);
-
-	spriteUVScale.x = uiSpriteUVScale[0];
-	spriteUVScale.y = uiSpriteUVScale[1];
-	spriteUVRotate.z = uiSpriteUVRotate * (std::numbers::pi_v<float> / 180.0f);
-	spriteUVTranslate.x = uiSpriteUVTranslate[0];
-	spriteUVTranslate.y = uiSpriteUVTranslate[1];
-	spriteMaterialData->uvTransform = MakeUVTransformMatrix(spriteUVScale, spriteUVRotate, spriteUVTranslate);
-
-	spriteTransform.translate.x = uiSpritePosition[0];
-	spriteTransform.translate.y = uiSpritePosition[1];
-	spriteTransform.scale.x = uiSpriteSize[0];
-	spriteTransform.scale.y = uiSpriteSize[1];
-
-	Matrix4x4 spriteWorldMatrix = MakeAffineMatrix(spriteTransform.scale, spriteTransform.rotate, spriteTransform.translate);
-	Matrix4x4 sprite2DViewMatrix = MakeIdentity4x4();
-	Matrix4x4 sprite2DProjectionMatrix = MakeOrthographicMatrix(0.0f, 1280.0f, 0.0f, 720.0f, 0.0f, 100.0f);
-	spriteWvpData->WVP = Multiply(spriteWorldMatrix, Multiply(sprite2DViewMatrix, sprite2DProjectionMatrix));
-	spriteWvpData->World = spriteWorldMatrix;
-
-	Matrix4x4 sphereWorldMatrix = MakeAffineMatrix(sphereTransform.scale, sphereTransform.rotate, sphereTransform.translate);
-	sphereWvpData->WVP = Multiply(sphereWorldMatrix, Multiply(viewMatrix, projectionMatrix));
-	sphereWvpData->World = sphereWorldMatrix;
-
-	sphereUVScale.x = uiSphereUVScale[0];
-	sphereUVScale.y = uiSphereUVScale[1];
-	sphereUVRotate.z = uiSphereUVRotate * (std::numbers::pi_v<float> / 180.0f);
-	sphereUVTranslate.x = uiSphereUVTranslate[0];
-	sphereUVTranslate.y = uiSphereUVTranslate[1];
-	sphereMaterialData->uvTransform = MakeUVTransformMatrix(sphereUVScale, sphereUVRotate, sphereUVTranslate);
-
-	for (auto& model : modelEntries) {
-		for (auto& inst : model->instances) {
-			if (inst.materialData) {
-				inst.uvScale.x = inst.uiUVScale[0];
-				inst.uvScale.y = inst.uiUVScale[1];
-				inst.uvRotate.z = inst.uiUVRotate * (std::numbers::pi_v<float> / 180.0f);
-				inst.uvTranslate.x = inst.uiUVTranslate[0];
-				inst.uvTranslate.y = inst.uiUVTranslate[1];
-				inst.materialData->uvTransform = MakeUVTransformMatrix(inst.uvScale, inst.uvRotate, inst.uvTranslate);
+			// 矢印キーでplayerモデルを3D空間移動可能にする
+			bool canMovePlayer = true;
+#ifdef USE_IMGUI
+			if (ImGui::GetIO().WantCaptureKeyboard) {
+				canMovePlayer = false;
 			}
-			if (inst.wvpData) {
-				Matrix4x4 mWorld = MakeAffineMatrix(inst.transform.scale, inst.transform.rotate, inst.transform.translate);
-				inst.wvpData->WVP = Multiply(mWorld, Multiply(viewMatrix, projectionMatrix));
-				inst.wvpData->World = mWorld;
+#endif
+			//if (canMovePlayer) {
+			//	const float moveSpeed = 0.08f;
+			//	if (input_->PushKey(DIK_LEFT)) { inst.transform.translate.x -= moveSpeed; }
+			//	if (input_->PushKey(DIK_RIGHT)) { inst.transform.translate.x += moveSpeed; }
+			//	if (input_->PushKey(DIK_UP)) { inst.transform.translate.z += moveSpeed; }
+			//	if (input_->PushKey(DIK_DOWN)) { inst.transform.translate.z -= moveSpeed; }
+			//}
+
+			// モデルのワールド中心座標と半径を算出して3D球体コライダーに設定
+			Vector3 worldCenter = {
+				inst.transform.translate.x + playerColliderOffset_.x * inst.transform.scale.x,
+				inst.transform.translate.y + playerColliderOffset_.y * inst.transform.scale.y,
+				inst.transform.translate.z + playerColliderOffset_.z * inst.transform.scale.z
+			};
+			float maxScale = std::max({ inst.transform.scale.x, inst.transform.scale.y, inst.transform.scale.z });
+			float worldRadius = playerColliderBaseRadius_ * maxScale;
+
+			particle_->SetColliderSphere(worldCenter, worldRadius);
+			particle_->SetDesertModelCollider({ worldCenter.x, worldCenter.z }, worldRadius, true);
+
+			// カメラのViewProjection逆行列からマウスカーソルの3D空間位置を算出
+			if (mx > -5000.0f) {
+				Matrix4x4 vp = Multiply(viewMatrix, projectionMatrix);
+				auto Invert4x4 = [](const Matrix4x4& m, Matrix4x4& outInv) -> bool {
+					float inv[16]{};
+					const float* a = &m.m[0][0];
+					inv[0] = a[5] * a[10] * a[15] - a[5] * a[11] * a[14] - a[9] * a[6] * a[15] + a[9] * a[7] * a[14] + a[13] * a[6] * a[11] - a[13] * a[7] * a[10];
+					inv[4] = -a[4] * a[10] * a[15] + a[4] * a[11] * a[14] + a[8] * a[6] * a[15] - a[8] * a[7] * a[14] - a[12] * a[6] * a[11] + a[12] * a[7] * a[10];
+					inv[8] = a[4] * a[9] * a[15] - a[4] * a[11] * a[13] - a[8] * a[5] * a[15] + a[8] * a[7] * a[13] + a[12] * a[5] * a[11] - a[12] * a[7] * a[9];
+					inv[12] = -a[4] * a[9] * a[14] + a[4] * a[10] * a[13] + a[8] * a[5] * a[14] - a[8] * a[6] * a[13] - a[12] * a[5] * a[10] + a[12] * a[6] * a[9];
+					inv[1] = -a[1] * a[10] * a[15] + a[1] * a[11] * a[14] + a[9] * a[2] * a[15] - a[9] * a[3] * a[14] - a[13] * a[2] * a[11] + a[13] * a[3] * a[10];
+					inv[5] = a[0] * a[10] * a[15] - a[0] * a[11] * a[14] - a[8] * a[2] * a[15] + a[8] * a[3] * a[14] + a[12] * a[2] * a[11] - a[12] * a[3] * a[10];
+					inv[9] = -a[0] * a[9] * a[15] + a[0] * a[11] * a[13] + a[8] * a[1] * a[15] - a[8] * a[3] * a[13] - a[12] * a[1] * a[11] + a[12] * a[3] * a[9];
+					inv[13] = a[0] * a[9] * a[14] - a[0] * a[10] * a[13] - a[8] * a[1] * a[14] + a[8] * a[2] * a[13] + a[12] * a[1] * a[10] - a[12] * a[2] * a[9];
+					inv[2] = a[1] * a[6] * a[15] - a[1] * a[7] * a[14] - a[5] * a[2] * a[15] + a[5] * a[3] * a[14] + a[13] * a[2] * a[7] - a[13] * a[3] * a[6];
+					inv[6] = -a[0] * a[6] * a[15] + a[0] * a[7] * a[14] + a[4] * a[2] * a[15] - a[4] * a[3] * a[14] - a[12] * a[2] * a[7] + a[12] * a[3] * a[6];
+					inv[10] = a[0] * a[5] * a[15] - a[0] * a[7] * a[13] - a[4] * a[1] * a[15] + a[4] * a[3] * a[13] + a[12] * a[1] * a[7] - a[12] * a[3] * a[5];
+					inv[14] = -a[0] * a[5] * a[14] + a[0] * a[6] * a[13] + a[4] * a[1] * a[14] - a[4] * a[2] * a[13] - a[12] * a[1] * a[6] + a[12] * a[2] * a[5];
+					inv[3] = -a[1] * a[6] * a[11] + a[1] * a[7] * a[10] + a[5] * a[2] * a[11] - a[5] * a[3] * a[10] - a[9] * a[2] * a[7] + a[9] * a[3] * a[6];
+					inv[7] = a[0] * a[6] * a[11] - a[0] * a[7] * a[10] - a[4] * a[2] * a[11] + a[4] * a[3] * a[10] + a[8] * a[2] * a[7] - a[8] * a[3] * a[6];
+					inv[11] = -a[0] * a[5] * a[11] + a[0] * a[7] * a[9] + a[4] * a[1] * a[11] - a[4] * a[3] * a[9] - a[8] * a[1] * a[7] + a[8] * a[3] * a[5];
+					inv[15] = a[0] * a[5] * a[10] - a[0] * a[6] * a[9] - a[4] * a[1] * a[10] + a[4] * a[2] * a[9] + a[8] * a[1] * a[6] - a[8] * a[2] * a[5];
+					float det = a[0] * inv[0] + a[1] * inv[4] + a[2] * inv[8] + a[3] * inv[12];
+					if (std::abs(det) < 1e-6f) return false;
+					float invDet = 1.0f / det;
+					float* dst = &outInv.m[0][0];
+					for (int i = 0; i < 16; ++i) dst[i] = inv[i] * invDet;
+					return true;
+					};
+
+				Matrix4x4 invVP{};
+				if (Invert4x4(vp, invVP)) {
+					float ndcX = (mx / static_cast<float>(WinApp::kWindowWidth)) * 2.0f - 1.0f;
+					float ndcY = 1.0f - (my / static_cast<float>(WinApp::kWindowHeight)) * 2.0f;
+					auto Unproject = [&](float nx, float ny, float nz) -> Vector3 {
+						float x = nx * invVP.m[0][0] + ny * invVP.m[1][0] + nz * invVP.m[2][0] + invVP.m[3][0];
+						float y = nx * invVP.m[0][1] + ny * invVP.m[1][1] + nz * invVP.m[2][1] + invVP.m[3][1];
+						float z = nx * invVP.m[0][2] + ny * invVP.m[1][2] + nz * invVP.m[2][2] + invVP.m[3][2];
+						float w = nx * invVP.m[0][3] + ny * invVP.m[1][3] + nz * invVP.m[2][3] + invVP.m[3][3];
+						if (std::abs(w) > 1e-6f) { x /= w; y /= w; z /= w; }
+						return { x, y, z };
+						};
+					Vector3 nearPt = Unproject(ndcX, ndcY, 0.0f);
+					Vector3 farPt = Unproject(ndcX, ndcY, 1.0f);
+					Vector3 dir = { farPt.x - nearPt.x, farPt.y - nearPt.y, farPt.z - nearPt.z };
+					float planeY = particle_->GetCollider().groundY + 0.5f;
+					float tHit = (std::abs(dir.y) > 1e-4f) ? ((planeY - nearPt.y) / dir.y) : 10.0f;
+					tHit = std::clamp(tHit, 1.0f, 35.0f);
+					Vector3 mouseWorld = {
+						nearPt.x + dir.x * tHit,
+						nearPt.y + dir.y * tHit,
+						nearPt.z + dir.z * tHit
+					};
+					particle_->SetDesertMouseWorld(mouseWorld, true);
+				}
+			}
+			else {
+				particle_->SetDesertMouseWorld({ 0.0f, -10000.0f, 0.0f }, false);
+			}
+		}
+		else {
+			particle_->SetDesertModelCollider({ -10000.0f, -10000.0f }, 0.0f, false);
+			particle_->SetDesertMouseWorld({ 0.0f, -10000.0f, 0.0f }, false);
+		}
+
+		transform.rotate.x = sphereRotate[0] * (std::numbers::pi_v<float> / 180.0f);
+		transform.rotate.y = sphereRotate[1] * (std::numbers::pi_v<float> / 180.0f);
+		transform.rotate.z = sphereRotate[2] * (std::numbers::pi_v<float> / 180.0f);
+
+		Matrix4x4 worldMatrix = MakeAffineMatrix(transform.scale, transform.rotate, transform.translate);
+		Matrix4x4 worldViewProjectionMatrix = Multiply(worldMatrix, Multiply(viewMatrix, projectionMatrix));
+		wvpData->WVP = worldViewProjectionMatrix;
+		wvpData->World = worldMatrix;
+
+		float length = std::sqrt(uiLightDirection[0] * uiLightDirection[0] +
+			uiLightDirection[1] * uiLightDirection[1] +
+			uiLightDirection[2] * uiLightDirection[2]);
+		if (length > 0.0f) {
+			directionalLightData->direction.x = uiLightDirection[0] / length;
+			directionalLightData->direction.y = uiLightDirection[1] / length;
+			directionalLightData->direction.z = uiLightDirection[2] / length;
+		}
+		else {
+			directionalLightData->direction = { 0.0f, -1.0f, 0.0f };
+		}
+
+		uvScale.x = uiUVScale[0];
+		uvScale.y = uiUVScale[1];
+		uvRotate.z = uiUVRotate * (std::numbers::pi_v<float> / 180.0f);
+		uvTranslate.x = uiUVTranslate[0];
+		uvTranslate.y = uiUVTranslate[1];
+		materialData->uvTransform = MakeUVTransformMatrix(uvScale, uvRotate, uvTranslate);
+
+		spriteUVScale.x = uiSpriteUVScale[0];
+		spriteUVScale.y = uiSpriteUVScale[1];
+		spriteUVRotate.z = uiSpriteUVRotate * (std::numbers::pi_v<float> / 180.0f);
+		spriteUVTranslate.x = uiSpriteUVTranslate[0];
+		spriteUVTranslate.y = uiSpriteUVTranslate[1];
+		spriteMaterialData->uvTransform = MakeUVTransformMatrix(spriteUVScale, spriteUVRotate, spriteUVTranslate);
+
+		spriteTransform.translate.x = uiSpritePosition[0];
+		spriteTransform.translate.y = uiSpritePosition[1];
+		spriteTransform.scale.x = uiSpriteSize[0];
+		spriteTransform.scale.y = uiSpriteSize[1];
+
+		Matrix4x4 spriteWorldMatrix = MakeAffineMatrix(spriteTransform.scale, spriteTransform.rotate, spriteTransform.translate);
+		Matrix4x4 sprite2DViewMatrix = MakeIdentity4x4();
+		Matrix4x4 sprite2DProjectionMatrix = MakeOrthographicMatrix(0.0f, 1280.0f, 0.0f, 720.0f, 0.0f, 100.0f);
+		spriteWvpData->WVP = Multiply(spriteWorldMatrix, Multiply(sprite2DViewMatrix, sprite2DProjectionMatrix));
+		spriteWvpData->World = spriteWorldMatrix;
+
+		Matrix4x4 sphereWorldMatrix = MakeAffineMatrix(sphereTransform.scale, sphereTransform.rotate, sphereTransform.translate);
+		sphereWvpData->WVP = Multiply(sphereWorldMatrix, Multiply(viewMatrix, projectionMatrix));
+		sphereWvpData->World = sphereWorldMatrix;
+
+		sphereUVScale.x = uiSphereUVScale[0];
+		sphereUVScale.y = uiSphereUVScale[1];
+		sphereUVRotate.z = uiSphereUVRotate * (std::numbers::pi_v<float> / 180.0f);
+		sphereUVTranslate.x = uiSphereUVTranslate[0];
+		sphereUVTranslate.y = uiSphereUVTranslate[1];
+		sphereMaterialData->uvTransform = MakeUVTransformMatrix(sphereUVScale, sphereUVRotate, sphereUVTranslate);
+
+		for (auto& model : modelEntries) {
+			for (auto& inst : model->instances) {
+				if (inst.materialData) {
+					inst.uvScale.x = inst.uiUVScale[0];
+					inst.uvScale.y = inst.uiUVScale[1];
+					inst.uvRotate.z = inst.uiUVRotate * (std::numbers::pi_v<float> / 180.0f);
+					inst.uvTranslate.x = inst.uiUVTranslate[0];
+					inst.uvTranslate.y = inst.uiUVTranslate[1];
+					inst.materialData->uvTransform = MakeUVTransformMatrix(inst.uvScale, inst.uvRotate, inst.uvTranslate);
+				}
+				if (inst.wvpData) {
+					Matrix4x4 mWorld = MakeAffineMatrix(inst.transform.scale, inst.transform.rotate, inst.transform.translate);
+					inst.wvpData->WVP = Multiply(mWorld, Multiply(viewMatrix, projectionMatrix));
+					inst.wvpData->World = mWorld;
+				}
 			}
 		}
 	}
@@ -418,6 +522,23 @@ void GameScene::DrawImGui() {
 	const char* sceneModeNames[] = { "0: Default (Models)", "1: Desert", "2: Spring Petals", "3: Night Storm", "4: Snowscape", "5: Cyberpunk" };
 	ImGui::Combo("Scene Mode (1-6 keys)", &sceneMode_, sceneModeNames, IM_ARRAYSIZE(sceneModeNames));
 	ImGui::TextUnformatted("Mode 1-5: mouse affects particles (L-click = stronger)");
+
+	if (sceneMode_ == 1 && playerModel_ && !playerModel_->instances.empty()) {
+		ImGui::Separator();
+		if (ImGui::CollapsingHeader("Desert Player Model & Collision", ImGuiTreeNodeFlags_DefaultOpen)) {
+			auto& inst = playerModel_->instances[0];
+			ImGui::TextUnformatted("Arrow Keys: Move Player Model");
+			ImGui::DragFloat3("Player Translate", &inst.transform.translate.x, 0.05f, -20.0f, 20.0f);
+			ImGui::DragFloat3("Player Rotate", &inst.transform.rotate.x, 0.05f, -3.14f, 3.14f);
+			ImGui::DragFloat3("Player Scale", &inst.transform.scale.x, 0.05f, 0.1f, 5.0f);
+			ImGui::DragFloat3("Collider Offset", &playerColliderOffset_.x, 0.05f, -10.0f, 10.0f);
+			ImGui::DragFloat("Collider Radius", &playerColliderBaseRadius_, 0.05f, 0.1f, 10.0f);
+			if (particle_) {
+				ImGui::Text("Sand Hit Count: %u", particle_->GetCollisionHitCount());
+			}
+		}
+	}
+
 	ImGui::Separator();
 
 	if (ImGui::BeginTabBar("SceneControlTabBar")) {
@@ -607,9 +728,16 @@ void GameScene::Draw() {
 		particle_->Update(commandList, viewMatrix, projectionMatrix);
 	}
 
-	// モード1~3: モデルは一切描かず、背景とパーティクルだけ
+	// モード1~5: モデルは背景とパーティクルの専用演出（砂漠モードは背景を描画しない）
 	if (sceneMode_ != 0) {
-		DrawBackground(commandList);
+		if (sceneMode_ != 1) {
+			DrawBackground(commandList);
+		}
+		if (sceneMode_ == 1 && playerModel_) {
+			Model::PreDraw();
+			playerModel_->Draw();
+			Model::PostDraw();
+		}
 		if (particle_) {
 			particle_->Draw(commandList, whiteTextureHandle);
 			commandList->SetGraphicsRootSignature(rootSignature_);
@@ -656,7 +784,8 @@ void GameScene::Draw() {
 	}
 
 	if (particle_ && showParticles) {
-		particle_->Draw(commandList, textureSrvHandleCircle);
+		// 引数を省略することで particle.obj に設定されたマテリアル(circle.png)を使用
+		particle_->Draw(commandList);
 		commandList->SetGraphicsRootSignature(rootSignature_);
 	}
 

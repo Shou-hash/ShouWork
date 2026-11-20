@@ -21,6 +21,9 @@ void Framework::Initialize()
 	// TextureManager
 	TextureManager::GetInstance()->Initialize(dxCommon_.get(), srvManager_.get());
 
+	// LightManger
+	LightManger::GetInstance()->Initialize(dxCommon_->GetDevice());
+
 	// ImGui(USE_IMGUI未定義のビルドでは中身が空)
 	imguiManager_ = std::make_unique<ImGuiManager>();
 	imguiManager_->Initialize(winApp_.get(), dxCommon_.get(), srvManager_.get());
@@ -57,6 +60,7 @@ void Framework::Finalize()
 	// 初期化と逆順
 	SceneManager::GetInstance()->Finalize();
 	ModelLoader::Finalize();
+	LightManger::GetInstance()->Finalize();
 	sceneFactory_.reset(); // シーン工場の解放
 	imguiManager_->Finalize();
 	TextureManager::GetInstance()->Finalize();
@@ -108,23 +112,32 @@ void Framework::CreateRootSignature()
 	descriptorRange[0].RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV;
 	descriptorRange[0].OffsetInDescriptorsFromTableStart = D3D12_DESCRIPTOR_RANGE_OFFSET_APPEND;
 
-	D3D12_ROOT_PARAMETER rootParameters[4] = {};
+	D3D12_ROOT_PARAMETER rootParameters[5] = {};
+	// [0] Material (b0 / Pixel)
 	rootParameters[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_CBV;
 	rootParameters[0].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
 	rootParameters[0].Descriptor.ShaderRegister = 0;
 
+	// [1] DirectionalLight (b1 / Pixel)
 	rootParameters[1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_CBV;
 	rootParameters[1].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
 	rootParameters[1].Descriptor.ShaderRegister = 1;
 
+	// [2] TransformationMatrix (b0 / Vertex)
 	rootParameters[2].ParameterType = D3D12_ROOT_PARAMETER_TYPE_CBV;
 	rootParameters[2].ShaderVisibility = D3D12_SHADER_VISIBILITY_VERTEX;
 	rootParameters[2].Descriptor.ShaderRegister = 0;
 
+	// [3] Texture SRV (t0 / Pixel)
 	rootParameters[3].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
 	rootParameters[3].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
 	rootParameters[3].DescriptorTable.pDescriptorRanges = descriptorRange;
 	rootParameters[3].DescriptorTable.NumDescriptorRanges = _countof(descriptorRange);
+
+	// [4] Camera (b2 / Pixel)
+	rootParameters[4].ParameterType = D3D12_ROOT_PARAMETER_TYPE_CBV;
+	rootParameters[4].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
+	rootParameters[4].Descriptor.ShaderRegister = 2;
 
 	descriptionRootSignature.pParameters = rootParameters;
 	descriptionRootSignature.NumParameters = _countof(rootParameters);

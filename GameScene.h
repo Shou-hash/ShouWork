@@ -120,7 +120,12 @@ private:
 	D3D12_GPU_DESCRIPTOR_HANDLE textureSrvHandleGPU3{};
 	D3D12_GPU_DESCRIPTOR_HANDLE textureSrvHandleCircle{};
 	std::vector<std::shared_ptr<Model>> modelEntries;
+	std::shared_ptr<Model> playerModel_;
 	std::shared_ptr<Model> planeModel;
+
+	// 砂漠モードでのplayerモデル当たり判定設定
+	Vector3 playerColliderOffset_ = { 0.0f, 1.0f, 0.0f };
+	float playerColliderBaseRadius_ = 1.2f;
 
 	// カメラ行列
 	Matrix4x4 viewMatrix{};

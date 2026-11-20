@@ -1,5 +1,6 @@
 #pragma once
 #include <d3d12.h>
+#include <wrl.h>
 #include "Engine/Base/Common.h"
 
 class Model;
@@ -11,6 +12,11 @@ public:
     /// 初期化（コマンドリストおよび光源リソースの登録）
     /// </summary>
     static void Initialize(ID3D12GraphicsCommandList* commandList, ID3D12Resource* directionalLightResource);
+
+    /// <summary>
+    /// 終了処理（カメラ定数バッファ等の解放）
+    /// </summary>
+    static void Finalize();
 
     /// <summary>
     /// 描画前共通処理
@@ -33,6 +39,11 @@ public:
     static void SetDirectionalLightResource(ID3D12Resource* lightResource);
 
     /// <summary>
+    /// カメラのワールド座標を手動設定（カメラを引数に渡さないDraw用）
+    /// </summary>
+    static void SetCameraPosition(const Vector3& cameraPos);
+
+    /// <summary>
     /// モデルの描画（Transform と Camera を指定して行列を自動計算して描画）
     /// </summary>
     static void Draw(Model* model, const struct Transform& transform, const DebugCamera& camera, D3D12_GPU_DESCRIPTOR_HANDLE overrideTexHandle = { 0 });
@@ -45,4 +56,6 @@ public:
 private:
     static ID3D12GraphicsCommandList* sCommandList_;
     static ID3D12Resource* sDirectionalLightResource_;
+    static Microsoft::WRL::ComPtr<ID3D12Resource> sCameraResource_;
+    static CameraForGPU* sCameraData_;
 };

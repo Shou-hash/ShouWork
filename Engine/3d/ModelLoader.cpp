@@ -29,7 +29,6 @@ D3D12_GPU_DESCRIPTOR_HANDLE ModelLoader::LoadTextureAndCreateSRV(const std::stri
 	if (filePath.empty() || !std::filesystem::exists(filePath, ec) || ec) {
 		return sDefaultTextureSrvHandleGPU_;
 	}
-	// ★ GetInstance() 経由の呼び出しに修正
 	return TextureManager::GetInstance()->LoadTextureAndCreateSRV(filePath);
 }
 
@@ -67,8 +66,9 @@ std::shared_ptr<Model> ModelLoader::LoadOBJ(const std::string& directoryPath, co
 		inst.materialResource->Map(0, nullptr, reinterpret_cast<void**>(&inst.materialData));
 		if (inst.materialData) {
 			inst.materialData->color = Vector4(1.0f, 1.0f, 1.0f, 1.0f);
-			inst.materialData->enableLighting = 2;
+			inst.materialData->enableLighting = LightManger::GetInstance()->GetDefaultLightingMode();
 			inst.materialData->uvTransform = MakeIdentity4x4();
+			inst.materialData->shininess = LightManger::GetInstance()->GetDefaultShininess();
 		}
 
 		// 3. WVPバッファ生成
