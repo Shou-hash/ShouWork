@@ -581,6 +581,13 @@ void GameScene::DrawImGui() {
 			ImGui::EndTabItem();
 		}
 
+		if (ImGui::BeginTabItem("Point Light")) {
+			ImGui::Text("Point Light Settings");
+			ImGui::Separator();
+			LightManger::GetInstance()->DrawPointLightImGui();
+			ImGui::EndTabItem();
+		}
+
 		if (ImGui::BeginTabItem("OBJ Models")) {
 			const char* lightingTypes[] = { "None (0)", "Lambert (1)", "Half Lambert (2)" };
 			for (size_t mIdx = 0; mIdx < modelEntries.size(); ++mIdx) {

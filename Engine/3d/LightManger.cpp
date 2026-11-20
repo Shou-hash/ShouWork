@@ -28,6 +28,19 @@ void LightManger::Initialize(ID3D12Device* device) {
 		cameraData_->worldPosition = { 0.0f, 0.0f, -20.0f };
 		cameraData_->padding = 0.0f;
 	}
+
+	// 3. ポイントライト用定数バッファの生成 (register(b3))
+	pointLightResource_ = CreateBufferResource(device, sizeof(PointLight));
+	pointLightResource_->Map(0, nullptr, reinterpret_cast<void**>(&pointLightData_));
+	if (pointLightData_) {
+		pointLightData_->color = { 1.0f, 1.0f, 1.0f, 1.0f };
+		pointLightData_->position = { 0.0f, 2.0f, 0.0f };
+		pointLightData_->intensity = 1.0f;
+		pointLightData_->radius = 10.0f;
+		pointLightData_->decay = 1.0f;
+		pointLightData_->padding[0] = 0.0f;
+		pointLightData_->padding[1] = 0.0f;
+	}
 }
 
 void LightManger::Finalize() {
@@ -41,7 +54,13 @@ void LightManger::Finalize() {
 		cameraData_ = nullptr;
 		cameraResource_.Reset();
 	}
+	if (pointLightResource_) {
+		pointLightResource_->Unmap(0, nullptr);
+		pointLightData_ = nullptr;
+		pointLightResource_.Reset();
+	}
 	externalLightResource_ = nullptr;
+	externalPointLightResource_ = nullptr;
 }
 
 void LightManger::Bind(ID3D12GraphicsCommandList* commandList) {
@@ -58,6 +77,14 @@ void LightManger::Bind(ID3D12GraphicsCommandList* commandList) {
 	// RootParameter[4]: カメラワールド座標 (b2)
 	if (cameraResource_) {
 		commandList->SetGraphicsRootConstantBufferView(4, cameraResource_->GetGPUVirtualAddress());
+	}
+
+	// RootParameter[5]: ポイントライト (b3)
+	if (externalPointLightResource_) {
+		commandList->SetGraphicsRootConstantBufferView(5, externalPointLightResource_->GetGPUVirtualAddress());
+	}
+	else if (pointLightResource_) {
+		commandList->SetGraphicsRootConstantBufferView(5, pointLightResource_->GetGPUVirtualAddress());
 	}
 }
 
@@ -85,6 +112,36 @@ void LightManger::SetLightIntensity(float intensity) {
 	}
 }
 
+void LightManger::SetPointLightColor(const Vector4& color) {
+	if (pointLightData_) {
+		pointLightData_->color = color;
+	}
+}
+
+void LightManger::SetPointLightPosition(const Vector3& position) {
+	if (pointLightData_) {
+		pointLightData_->position = position;
+	}
+}
+
+void LightManger::SetPointLightIntensity(float intensity) {
+	if (pointLightData_) {
+		pointLightData_->intensity = intensity;
+	}
+}
+
+void LightManger::SetPointLightRadius(float radius) {
+	if (pointLightData_) {
+		pointLightData_->radius = radius;
+	}
+}
+
+void LightManger::SetPointLightDecay(float decay) {
+	if (pointLightData_) {
+		pointLightData_->decay = decay;
+	}
+}
+
 void LightManger::SetCameraPosition(const Vector3& worldPosition) {
 	if (cameraData_) {
 		cameraData_->worldPosition = worldPosition;
@@ -101,6 +158,18 @@ void LightManger::ApplyMaterialSettings(Model* model, int32_t lightingMode, floa
 	}
 }
 
+void LightManger::DrawPointLightImGui() {
+#ifdef USE_IMGUI
+	if (pointLightData_) {
+		ImGui::ColorEdit4("PointLight Color", &pointLightData_->color.x);
+		ImGui::DragFloat3("PointLight Position", &pointLightData_->position.x, 0.05f, -50.0f, 50.0f);
+		ImGui::DragFloat("PointLight Intensity", &pointLightData_->intensity, 0.01f, 0.0f, 10.0f);
+		ImGui::DragFloat("PointLight Radius", &pointLightData_->radius, 0.1f, 0.1f, 100.0f);
+		ImGui::DragFloat("PointLight Decay", &pointLightData_->decay, 0.05f, 0.01f, 10.0f);
+	}
+#endif
+}
+
 void LightManger::DrawImGui(Model* targetModel) {
 #ifdef USE_IMGUI
 	if (ImGui::CollapsingHeader("Lighting & Phong Settings", ImGuiTreeNodeFlags_DefaultOpen)) {
@@ -112,6 +181,11 @@ void LightManger::DrawImGui(Model* targetModel) {
 			}
 			ImGui::DragFloat("Intensity", &directionalLightData_->intensity, 0.01f, 0.0f, 10.0f);
 		}
+
+		// ポイントライトパラメータの編集
+		ImGui::Separator();
+		DrawPointLightImGui();
+		ImGui::Separator();
 
 		// カメラ座標の確認表示
 		if (cameraData_) {

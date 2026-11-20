@@ -19,7 +19,7 @@ public:
 	static LightManger* GetInstance();
 
 	/// <summary>
-	/// 初期化（平行光源およびカメラ用定数バッファの生成）
+	/// 初期化（平行光源・カメラ・ポイントライト用定数バッファの生成）
 	/// </summary>
 	void Initialize(ID3D12Device* device);
 
@@ -29,7 +29,7 @@ public:
 	void Finalize();
 
 	/// <summary>
-	/// 描画コマンドリストへライティング用定数バッファ（b1: 平行光源, b2: カメラ座標）をセット
+	/// 描画コマンドリストへライティング用定数バッファ（b1: 平行光源, b2: カメラ座標, b3: ポイントライト）をセット
 	/// </summary>
 	void Bind(ID3D12GraphicsCommandList* commandList);
 
@@ -37,6 +37,11 @@ public:
 	/// ImGuiによるライティング・鏡面反射パラメータの調整UI
 	/// </summary>
 	void DrawImGui(Model* targetModel = nullptr);
+
+	/// <summary>
+	/// ImGuiによるポイントライトパラメータ単体の調整UI
+	/// </summary>
+	void DrawPointLightImGui();
 
 	// =========================================================
 	// 平行光源（DirectionalLight）の設定・取得
@@ -52,6 +57,25 @@ public:
 
 	// 外部で作成した平行光源リソースを使用する場合の登録用
 	void SetExternalDirectionalLightResource(ID3D12Resource* lightResource) { externalLightResource_ = lightResource; }
+
+	// =========================================================
+	// ポイントライト（PointLight）の設定・取得
+	// =========================================================
+	void SetPointLightColor(const Vector4& color);
+	void SetPointLightPosition(const Vector3& position);
+	void SetPointLightIntensity(float intensity);
+	void SetPointLightRadius(float radius);
+	void SetPointLightDecay(float decay);
+
+	const Vector4& GetPointLightColor() const { return pointLightData_->color; }
+	const Vector3& GetPointLightPosition() const { return pointLightData_->position; }
+	float GetPointLightIntensity() const { return pointLightData_->intensity; }
+	float GetPointLightRadius() const { return pointLightData_->radius; }
+	float GetPointLightDecay() const { return pointLightData_->decay; }
+	ID3D12Resource* GetPointLightResource() const { return pointLightResource_.Get(); }
+
+	// 外部で作成したポイントライトリソースを使用する場合の登録用
+	void SetExternalPointLightResource(ID3D12Resource* pointLightResource) { externalPointLightResource_ = pointLightResource; }
 
 	// =========================================================
 	// カメラ座標・鏡面反射（Phong / Blinn-Phong）パラメータの設定・取得
@@ -83,6 +107,11 @@ private:
 	// カメラ座標用リソース (register(b2))
 	Microsoft::WRL::ComPtr<ID3D12Resource> cameraResource_;
 	CameraForGPU* cameraData_ = nullptr;
+
+	// ポイントライト用リソース (register(b3))
+	Microsoft::WRL::ComPtr<ID3D12Resource> pointLightResource_;
+	PointLight* pointLightData_ = nullptr;
+	ID3D12Resource* externalPointLightResource_ = nullptr;
 
 	// デフォルトのライティング設定（Blinn-Phong / 光沢度）
 	int32_t defaultLightingMode_ = kLightingBlinnPhong;
