@@ -5,6 +5,9 @@
 #include "Engine/2d/TextureManager.h"
 #include "Engine/Base/SrvManager.h"
 #include "Engine/Base/SceneManager.h"
+#include <algorithm>
+#include <cctype>
+
 
 void GameScene::Finalize() {
 	if (soundManager) {
@@ -27,6 +30,8 @@ void GameScene::Initialize() {
 	IDxcCompiler3* dxcCompiler = ctx_.dxcCompiler;
 	IDxcIncludeHandler* dxcIncludeHandler = ctx_.dxcIncludeHandler;
 	ID3D12RootSignature* rootSignature = ctx_.rootSignature;
+
+	contentBrowser_.Initialize("Resources");
 
 	srvManager_ = srvManager;
 	rootSignature_ = rootSignature;
@@ -261,29 +266,39 @@ void GameScene::LoadGameData(const std::string& filePath) {
 void GameScene::Update() {
 	input_->Update();
 
-	// 演出モード切替(1~6キー)
-	for (int i = 0; i < 6; ++i) {
-		if (input_->TriggerKey(static_cast<uint8_t>(DIK_1 + i))) {
-			sceneMode_ = i;
+	bool blockGameKeyboard = false;
+#ifdef USE_IMGUI
+	const ImGuiIO& io = ImGui::GetIO();
+	// DockSpace環境では io.WantCaptureKeyboard が常時 true になるため、
+	// 文字入力中・ウィジェットドラッグ中・ポップアップ表示中のみブロックする
+	blockGameKeyboard =
+		io.WantTextInput ||
+		ImGui::IsAnyItemActive() ||
+		ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId);
+#endif
+
+	if (!blockGameKeyboard) {
+		// 演出モード切替(1~6キー)
+		for (int i = 0; i < 6; ++i) {
+			if (input_->TriggerKey(static_cast<uint8_t>(DIK_1 + i))) {
+				sceneMode_ = i;
+			}
+		}
+		if (input_->TriggerKey(DIK_S)) {
+			SaveGameData();
+		}
+		if (input_->TriggerKey(DIK_L)) {
+			LoadGameData();
+		}
+		if (input_->TriggerKey(DIK_ESCAPE)) {
+			SceneManager::GetInstance()->ChangeScene("TITLE");
+		}
+		if (input_->TriggerKey(DIK_TAB)) {
+			isDebugCamera = !isDebugCamera;
 		}
 	}
 
-	if (input_->TriggerKey(DIK_S)) {
-		SaveGameData();
-	}
-	if (input_->TriggerKey(DIK_L)) {
-		LoadGameData();
-	}
-
-	if (input_->TriggerKey(DIK_ESCAPE)) {
-		SceneManager::GetInstance()->ChangeScene("TITLE");
-	}
-
-	if (input_->TriggerKey(DIK_TAB)) {
-		isDebugCamera = !isDebugCamera;
-	}
-
-	if (isDebugCamera) {
+	if (isDebugCamera && !blockGameKeyboard) {
 		debugCamera.Update(input_.get());
 		viewMatrix = debugCamera.GetViewMatrix();
 		projectionMatrix = debugCamera.GetProjectionMatrix();
@@ -316,15 +331,25 @@ void GameScene::Update() {
 		float mx = 0.0f, my = 0.0f;
 		input_->GetMousePos(mx, my);
 		bool mouseDown = input_->PushMouseLeft();
-		bool spaceDown = input_->PushKey(DIK_SPACE);
+		bool spaceDown = !blockGameKeyboard && input_->PushKey(DIK_SPACE);
 #ifdef USE_IMGUI
-		// ImGuiパネル上のマウスはパーティクルに影響させない
-		if (ImGui::GetIO().WantCaptureMouse) {
+		if (isSceneHovered_ && sceneImageSize_[0] > 1.0f && sceneImageSize_[1] > 1.0f) {
+			ImVec2 imguiMouse = ImGui::GetMousePos();
+			float u = (imguiMouse.x - sceneImageMin_[0]) / sceneImageSize_[0];
+			float v = (imguiMouse.y - sceneImageMin_[1]) / sceneImageSize_[1];
+			if (u >= 0.0f && u <= 1.0f && v >= 0.0f && v <= 1.0f) {
+				mx = u * static_cast<float>(WinApp::kWindowWidth);
+				my = v * static_cast<float>(WinApp::kWindowHeight);
+				mouseDown = ImGui::IsMouseDown(ImGuiMouseButton_Left);
+			}
+			else {
+				mx = my = -10000.0f;
+				mouseDown = false;
+			}
+		}
+		else if (ImGui::GetIO().WantCaptureMouse) {
 			mx = my = -10000.0f;
 			mouseDown = false;
-		}
-		if (ImGui::GetIO().WantCaptureKeyboard) {
-			spaceDown = false;
 		}
 #endif
 		particle_->SetMouse(mx, my, mouseDown);
@@ -333,21 +358,6 @@ void GameScene::Update() {
 		// モード1(砂漠)ではplayerモデルの3Dワールド座標・半径を算出してパーティクルと当たり判定を同期
 		if (sceneMode_ == 1 && playerModel_ && !playerModel_->instances.empty()) {
 			auto& inst = playerModel_->instances[0];
-
-			// 矢印キーでplayerモデルを3D空間移動可能にする
-			bool canMovePlayer = true;
-#ifdef USE_IMGUI
-			if (ImGui::GetIO().WantCaptureKeyboard) {
-				canMovePlayer = false;
-			}
-#endif
-			//if (canMovePlayer) {
-			//	const float moveSpeed = 0.08f;
-			//	if (input_->PushKey(DIK_LEFT)) { inst.transform.translate.x -= moveSpeed; }
-			//	if (input_->PushKey(DIK_RIGHT)) { inst.transform.translate.x += moveSpeed; }
-			//	if (input_->PushKey(DIK_UP)) { inst.transform.translate.z += moveSpeed; }
-			//	if (input_->PushKey(DIK_DOWN)) { inst.transform.translate.z -= moveSpeed; }
-			//}
 
 			// モデルのワールド中心座標と半径を算出して3D球体コライダーに設定
 			Vector3 worldCenter = {
@@ -520,232 +530,488 @@ void GameScene::Update() {
 
 void GameScene::DrawImGui() {
 #ifdef USE_IMGUI
-	static const char* blendModeNames[] = {
-		"None (なし)",
-		"Normal (通常α)",
-		"Add (加算)",
-		"Subtract (減算)",
-		"Multiply (乗算)",
-		"Screen (スクリーン)"
-	};
+	ImGuiManager::BeginEditorDockSpace(
+		[this]() {
+			if (ImGui::BeginMenu("File")) {
+				if (ImGui::MenuItem("Save Scene", "S")) { SaveGameData(); }
+				if (ImGui::MenuItem("Load Scene", "L")) { LoadGameData(); }
+				ImGui::EndMenu();
+			}
+			if (ImGui::BeginMenu("Window")) {
+				ImGui::MenuItem("Toolbar", nullptr, &showToolbar_);
+				ImGui::MenuItem("Scene", nullptr, &showScene_);
+				ImGui::MenuItem("Hierarchy", nullptr, &showHierarchy_);
+				ImGui::MenuItem("Inspector", nullptr, &showInspector_);
+				ImGui::MenuItem("Content Browser", nullptr, &showContentBrowser_);
+				ImGui::EndMenu();
+			}
+			if (ImGui::BeginMenu("Layout")) {
+				if (ImGui::MenuItem("Unity Default")) {
+					layoutPreset_ = EditorLayoutPreset::UnityDefault;
+					resetDockLayout_ = true;
+				}
+				if (ImGui::MenuItem("Wide Editor")) {
+					layoutPreset_ = EditorLayoutPreset::WideEditor;
+					resetDockLayout_ = true;
+				}
+				if (ImGui::MenuItem("Focus Scene")) {
+					layoutPreset_ = EditorLayoutPreset::FocusScene;
+					resetDockLayout_ = true;
+				}
+				ImGui::Separator();
+				if (ImGui::MenuItem("Save Layout")) {
+					ImGuiManager::SaveLayoutToDisk();
+				}
+				ImGui::EndMenu();
+			}
+			if (ImGui::BeginMenu("Tools")) {
+				ImGui::MenuItem("ImGui Demo Window", nullptr, &showDemoWindow_);
+				ImGui::EndMenu();
+			}
+		},
+		resetDockLayout_,
+		layoutPreset_
+	);
+	resetDockLayout_ = false;
 
-	ImGui::Begin("Scene Control Panel");
+	DrawToolbarPanel();
+	DrawSceneViewportPanel();
+	DrawHierarchyPanel();
+	DrawInspectorPanel();
+	contentBrowser_.Draw(&showContentBrowser_);
 
-	if (ImGui::Button("Save Data", ImVec2(100, 25))) {
+	if (showDemoWindow_) {
+		ImGui::ShowDemoWindow(&showDemoWindow_);
+	}
+#endif
+}
+
+void GameScene::DrawToolbarPanel() {
+#ifdef USE_IMGUI
+	ImGui::Begin("Toolbar");
+
+	if (ImGui::Button("Save", ImVec2(64, 24))) {
 		SaveGameData();
 	}
 	ImGui::SameLine();
-	if (ImGui::Button("Load Data", ImVec2(100, 25))) {
+	if (ImGui::Button("Load", ImVec2(64, 24))) {
 		LoadGameData();
 	}
+	ImGui::SameLine();
+	ImGui::Checkbox("Debug Camera (Tab)", &isDebugCamera);
+	ImGui::SameLine();
+
+	ImGui::SetNextItemWidth(200.0f);
+	const char* sceneModeNames[] = {
+		"0: Default (Models)",
+		"1: Desert",
+		"2: Spring Petals",
+		"3: Night Storm",
+		"4: Snowscape",
+		"5: Cyberpunk"
+	};
+	ImGui::Combo("Scene Mode (1-6)", &sceneMode_, sceneModeNames, IM_ARRAYSIZE(sceneModeNames));
+
+	ImGui::SameLine();
+	ImGui::Checkbox("ImGui Demo (All Features)", &showDemoWindow_);
+
+	ImGui::SameLine();
+	if (ImGui::Button("Reset Layout")) {
+		resetDockLayout_ = true;
+	}
+
+	ImGui::End();
+#endif
+}
+
+void GameScene::DrawSceneViewportPanel() {
+#ifdef USE_IMGUI
+	ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
+	ImGui::Begin("Scene", nullptr,
+		ImGuiWindowFlags_NoScrollbar |
+		ImGuiWindowFlags_NoScrollWithMouse |
+		ImGuiWindowFlags_NoNavInputs);
+	ImGui::PopStyleVar();
+
+	isSceneHovered_ = ImGui::IsWindowHovered();
+
+	ImVec2 avail = ImGui::GetContentRegionAvail();
+	if (avail.x > 1.0f && avail.y > 1.0f && ctx_.dxCommon) {
+		const float targetAspect = static_cast<float>(WinApp::kWindowWidth) / static_cast<float>(WinApp::kWindowHeight);
+		float drawW = avail.x;
+		float drawH = drawW / targetAspect;
+		if (drawH > avail.y) {
+			drawH = avail.y;
+			drawW = drawH * targetAspect;
+		}
+
+		// パネル中央に配置（レターボックス）
+		float offsetX = (avail.x - drawW) * 0.5f;
+		float offsetY = (avail.y - drawH) * 0.5f;
+		ImVec2 cursor = ImGui::GetCursorPos();
+		ImGui::SetCursorPos(ImVec2(cursor.x + offsetX, cursor.y + offsetY));
+
+		// スクリーン座標を保存（マウスレイキャスト変換用）
+		ImVec2 screenPos = ImGui::GetCursorScreenPos();
+		sceneImageMin_[0] = screenPos.x;
+		sceneImageMin_[1] = screenPos.y;
+		sceneImageSize_[0] = drawW;
+		sceneImageSize_[1] = drawH;
+
+		D3D12_GPU_DESCRIPTOR_HANDLE sceneHandle = ctx_.dxCommon->GetSceneSrvHandle();
+		ImGui::Image(static_cast<ImTextureID>(sceneHandle.ptr), ImVec2(drawW, drawH));
+	}
+
+	ImGui::End();
+#endif
+}
+
+void GameScene::DrawHierarchyPanel() {
+#ifdef USE_IMGUI
+	ImGui::Begin("Hierarchy");
+
+	// クイック追加メニュー（Unityの「+」ボタン風）
+	if (ImGui::Button("+ Add OBJ Model")) {
+		ImGui::OpenPopup("AddModelPopup");
+	}
+	if (ImGui::BeginPopup("AddModelPopup")) {
+		static const char* presetModels[] = {
+			"suzanne", "player", "enemy", "teapot", "multiMaterial", "bunny", "multiMesh", "fence", "plane"
+		};
+		for (const char* name : presetModels) {
+			if (ImGui::MenuItem(name)) {
+				auto newModel = Model::CreateFromOBJ(name, true);
+				if (newModel) {
+					modelEntries.push_back(newModel);
+					selectedTarget_ = InspectorTarget::Model;
+					selectedModelIndex_ = static_cast<int>(modelEntries.size()) - 1;
+					selectedMeshIndex_ = 0;
+				}
+			}
+		}
+		ImGui::EndPopup();
+	}
 	ImGui::Separator();
 
-	const char* sceneModeNames[] = { "0: Default (Models)", "1: Desert", "2: Spring Petals", "3: Night Storm", "4: Snowscape", "5: Cyberpunk" };
-	ImGui::Combo("Scene Mode (1-6 keys)", &sceneMode_, sceneModeNames, IM_ARRAYSIZE(sceneModeNames));
-	ImGui::TextUnformatted("Mode 1-5: mouse affects particles (L-click = stronger)");
+	// --- OBJ モデル一覧 ---
+	if (ImGui::CollapsingHeader("OBJ Models", ImGuiTreeNodeFlags_DefaultOpen)) {
+		for (int i = 0; i < static_cast<int>(modelEntries.size()); ++i) {
+			ImGui::PushID(i);
+			bool isSelected = (selectedTarget_ == InspectorTarget::Model && selectedModelIndex_ == i);
+			std::string label = std::format("{} [{}]", modelEntries[i]->name, i);
 
-	if (sceneMode_ == 1 && playerModel_ && !playerModel_->instances.empty()) {
-		ImGui::Separator();
-		if (ImGui::CollapsingHeader("Desert Player Model & Collision", ImGuiTreeNodeFlags_DefaultOpen)) {
-			auto& inst = playerModel_->instances[0];
-			ImGui::TextUnformatted("Arrow Keys: Move Player Model");
-			ImGui::DragFloat3("Player Translate", &inst.transform.translate.x, 0.05f, -20.0f, 20.0f);
-			ImGui::DragFloat3("Player Rotate", &inst.transform.rotate.x, 0.05f, -3.14f, 3.14f);
-			ImGui::DragFloat3("Player Scale", &inst.transform.scale.x, 0.05f, 0.1f, 5.0f);
-			ImGui::DragFloat3("Collider Offset", &playerColliderOffset_.x, 0.05f, -10.0f, 10.0f);
-			ImGui::DragFloat("Collider Radius", &playerColliderBaseRadius_, 0.05f, 0.1f, 10.0f);
-			if (particle_) {
-				ImGui::Text("Sand Hit Count: %u", particle_->GetCollisionHitCount());
+			if (ImGui::Selectable(label.c_str(), isSelected)) {
+				selectedTarget_ = InspectorTarget::Model;
+				selectedModelIndex_ = i;
+				selectedMeshIndex_ = 0;
 			}
+
+			// 右クリックメニュー（複製・削除）
+			if (ImGui::BeginPopupContextItem()) {
+				if (ImGui::MenuItem("Duplicate")) {
+					auto dup = Model::CreateFromOBJ(modelEntries[i]->name, true);
+					if (dup) {
+						modelEntries.push_back(dup);
+						selectedTarget_ = InspectorTarget::Model;
+						selectedModelIndex_ = static_cast<int>(modelEntries.size()) - 1;
+						selectedMeshIndex_ = 0;
+					}
+				}
+				if (ImGui::MenuItem("Delete")) {
+					if (modelEntries[i] == playerModel_) {
+						playerModel_.reset();
+					}
+					modelEntries.erase(modelEntries.begin() + i);
+					if (selectedModelIndex_ == i) {
+						selectedTarget_ = InspectorTarget::None;
+						selectedModelIndex_ = -1;
+					}
+					else if (selectedModelIndex_ > i) {
+						selectedModelIndex_--;
+					}
+					ImGui::EndPopup();
+					ImGui::PopID();
+					break;
+				}
+				ImGui::EndPopup();
+			}
+			ImGui::PopID();
 		}
 	}
 
+	// --- シーン内オブジェクト一覧 ---
+	if (ImGui::CollapsingHeader("Scene Objects", ImGuiTreeNodeFlags_DefaultOpen)) {
+		if (ImGui::Selectable("Central Model (Plane)", selectedTarget_ == InspectorTarget::CentralPlane)) {
+			selectedTarget_ = InspectorTarget::CentralPlane;
+		}
+		if (ImGui::Selectable("Sphere", selectedTarget_ == InspectorTarget::Sphere)) {
+			selectedTarget_ = InspectorTarget::Sphere;
+		}
+		if (ImGui::Selectable("Sprite (2D)", selectedTarget_ == InspectorTarget::Sprite)) {
+			selectedTarget_ = InspectorTarget::Sprite;
+		}
+		if (ImGui::Selectable("Directional Light", selectedTarget_ == InspectorTarget::DirectionalLight)) {
+			selectedTarget_ = InspectorTarget::DirectionalLight;
+		}
+		if (ImGui::Selectable("Point Light", selectedTarget_ == InspectorTarget::PointLight)) {
+			selectedTarget_ = InspectorTarget::PointLight;
+		}
+		if (ImGui::Selectable("Particle System", selectedTarget_ == InspectorTarget::Particle)) {
+			selectedTarget_ = InspectorTarget::Particle;
+		}
+		if (ImGui::Selectable("Audio (Sound)", selectedTarget_ == InspectorTarget::Sound)) {
+			selectedTarget_ = InspectorTarget::Sound;
+		}
+	}
+
+	// 余白への .obj ドラッグ&ドロップでモデル追加
 	ImGui::Separator();
+	ImGui::TextDisabled("Drop .obj here to add model");
+	ImGui::Dummy(ImVec2(ImGui::GetContentRegionAvail().x, std::max(40.0f, ImGui::GetContentRegionAvail().y)));
+	if (ImGui::BeginDragDropTarget()) {
+		if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload("CONTENT_BROWSER_ITEM")) {
+			std::string droppedPath(static_cast<const char*>(payload->Data));
+			std::filesystem::path p(droppedPath);
+			std::string ext = p.extension().string();
+			std::transform(ext.begin(), ext.end(), ext.begin(),
+				[](unsigned char c) { return static_cast<char>(std::tolower(c)); });
 
-	if (ImGui::BeginTabBar("SceneControlTabBar")) {
-		if (ImGui::BeginTabItem("Sound")) {
-			ImGui::Text("Audio Control Panel");
+			if (ext == ".obj") {
+				std::string modelName = p.stem().string();
+				auto newModel = Model::CreateFromOBJ(modelName, true);
+				if (newModel) {
+					modelEntries.push_back(newModel);
+					selectedTarget_ = InspectorTarget::Model;
+					selectedModelIndex_ = static_cast<int>(modelEntries.size()) - 1;
+					selectedMeshIndex_ = 0;
+				}
+			}
+		}
+		ImGui::EndDragDropTarget();
+	}
+
+	ImGui::End();
+#endif
+}
+
+void GameScene::DrawInspectorPanel() {
+#ifdef USE_IMGUI
+	static const char* blendModeNames[] = {
+		"None", "Normal", "Add", "Subtract", "Multiply", "Screen"
+	};
+	static const char* lightingTypes3[] = { "None (0)", "Lambert (1)", "Half Lambert (2)" };
+	static const char* lightingTypes5[] = { "None (0)", "Lambert (1)", "Half Lambert (2)", "Phong (3)", "Blinn-Phong (4)" };
+
+	auto DrawTextureDropTarget = [](const char* label, D3D12_GPU_DESCRIPTOR_HANDLE& targetHandle, int* resetIndex = nullptr) {
+		ImGui::Button(label, ImVec2(220.0f, 30.0f));
+		if (ImGui::BeginDragDropTarget()) {
+			if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload("CONTENT_BROWSER_ITEM")) {
+				std::string droppedPath(static_cast<const char*>(payload->Data));
+				std::filesystem::path p(droppedPath);
+				std::string ext = p.extension().string();
+				std::transform(ext.begin(), ext.end(), ext.begin(),
+					[](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+
+				if (ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".bmp") {
+					targetHandle = TextureManager::GetInstance()->LoadTextureAndCreateSRV(droppedPath);
+					if (resetIndex) { *resetIndex = 0; }
+				}
+			}
+			ImGui::EndDragDropTarget();
+		}
+		if (targetHandle.ptr != 0 && !resetIndex) {
+			ImGui::SameLine();
+			if (ImGui::Button((std::string("Reset##") + label).c_str())) {
+				targetHandle.ptr = 0;
+			}
+		}
+		};
+
+	ImGui::Begin("Inspector");
+
+	switch (selectedTarget_) {
+	case InspectorTarget::None:
+		ImGui::TextDisabled("Select an object in Hierarchy.");
+		ImGui::TextDisabled("Drag & drop .obj from Content Browser into Hierarchy to spawn.");
+		break;
+
+	case InspectorTarget::Model:
+		if (selectedModelIndex_ >= 0 && selectedModelIndex_ < static_cast<int>(modelEntries.size())) {
+			auto& model = modelEntries[selectedModelIndex_];
+			ImGui::Text("OBJ Model: %s", model->name.c_str());
 			ImGui::Separator();
-			if (ImGui::Button("Play Fanfare", ImVec2(120, 30))) {
-				soundManager->SoundPlayWave(soundData);
-			}
-			ImGui::EndTabItem();
-		}
 
-		if (ImGui::BeginTabItem("Global Light")) {
-			ImGui::Text("Directional Light Settings");
-			ImGui::Separator();
-			ImGui::ColorEdit4("Light Color", &directionalLightData->color.x);
-			ImGui::SliderFloat3("Light Direction", uiLightDirection, -1.0f, 1.0f);
-			ImGui::SliderFloat("Light Intensity", &directionalLightData->intensity, 0.0f, 5.0f);
-			ImGui::EndTabItem();
-		}
+			if (!model->instances.empty()) {
+				if (model->instances.size() > 1) {
+					ImGui::SliderInt("Mesh Index", &selectedMeshIndex_, 0, static_cast<int>(model->instances.size()) - 1);
+				}
+				selectedMeshIndex_ = std::clamp(selectedMeshIndex_, 0, static_cast<int>(model->instances.size()) - 1);
+				auto& inst = model->instances[selectedMeshIndex_];
 
-		if (ImGui::BeginTabItem("Point Light")) {
-			ImGui::Text("Point Light Settings");
-			ImGui::Separator();
-			LightManger::GetInstance()->DrawPointLightImGui();
-			ImGui::EndTabItem();
-		}
+				ImGui::Checkbox("Visible", &inst.visible);
+				int blendIdx = static_cast<int>(inst.blendMode);
+				if (ImGui::Combo("Blend Mode", &blendIdx, blendModeNames, IM_ARRAYSIZE(blendModeNames))) {
+					inst.blendMode = static_cast<BlendMode>(blendIdx);
+				}
 
-		if (ImGui::BeginTabItem("OBJ Models")) {
-			const char* lightingTypes[] = { "None (0)", "Lambert (1)", "Half Lambert (2)" };
-			for (size_t mIdx = 0; mIdx < modelEntries.size(); ++mIdx) {
-				ImGui::PushID(static_cast<int>(mIdx));
-				if (ImGui::TreeNode(modelEntries[mIdx]->name.c_str())) {
-					for (size_t subIdx = 0; subIdx < modelEntries[mIdx]->instances.size(); ++subIdx) {
-						ImGui::PushID(static_cast<int>(subIdx));
-						auto& inst = modelEntries[mIdx]->instances[subIdx];
-						std::string meshLabel = std::format("Mesh {}", subIdx);
-
-						if (ImGui::TreeNode(meshLabel.c_str())) {
-							ImGui::Checkbox("Visible", &inst.visible);
-
-							int instBlendIdx = static_cast<int>(inst.blendMode);
-							if (ImGui::Combo("Blend Mode", &instBlendIdx, blendModeNames, IM_ARRAYSIZE(blendModeNames))) {
-								inst.blendMode = static_cast<BlendMode>(instBlendIdx);
-							}
-
-							if (inst.materialData && ImGui::CollapsingHeader("Material & Lighting", ImGuiTreeNodeFlags_DefaultOpen)) {
-								ImGui::ColorEdit4("Material Color", &inst.materialData->color.x);
-								int instLighting = inst.materialData->enableLighting;
-								if (ImGui::Combo("Lighting Mode", &instLighting, lightingTypes, static_cast<int>(std::size(lightingTypes)))) {
-									inst.materialData->enableLighting = instLighting;
-								}
-							}
-							if (ImGui::CollapsingHeader("Transform")) {
-								ImGui::SliderFloat3("Position", &inst.transform.translate.x, -10.0f, 10.0f);
-								ImGui::SliderFloat3("Rotate", &inst.transform.rotate.x, -3.14f, 3.14f);
-								ImGui::SliderFloat3("Scale", &inst.transform.scale.x, 0.01f, 5.0f);
-							}
-							if (ImGui::CollapsingHeader("UV Transform")) {
-								ImGui::SliderFloat2("UV Scale", inst.uiUVScale, 0.1f, 10.0f);
-								ImGui::SliderFloat("UV Rotate", &inst.uiUVRotate, -360.0f, 360.0f);
-								ImGui::SliderFloat2("UV Translate", inst.uiUVTranslate, -5.0f, 5.0f);
-							}
-							if (ImGui::CollapsingHeader("Texture Choice")) {
-								ImGui::RadioButton("Default MTL", &inst.textureIndex, 0); ImGui::SameLine();
-								ImGui::RadioButton("MonsterBall", &inst.textureIndex, 1); ImGui::SameLine();
-								ImGui::RadioButton("uvChecker", &inst.textureIndex, 2);
-							}
-							ImGui::TreePop();
-						}
-						ImGui::PopID();
+				if (ImGui::CollapsingHeader("Transform", ImGuiTreeNodeFlags_DefaultOpen)) {
+					ImGui::DragFloat3("Position", &inst.transform.translate.x, 0.05f);
+					ImGui::DragFloat3("Rotation", &inst.transform.rotate.x, 0.02f);
+					ImGui::DragFloat3("Scale", &inst.transform.scale.x, 0.02f, 0.01f, 50.0f);
+				}
+				if (inst.materialData && ImGui::CollapsingHeader("Material & Lighting", ImGuiTreeNodeFlags_DefaultOpen)) {
+					ImGui::ColorEdit4("Color", &inst.materialData->color.x);
+					int lighting = inst.materialData->enableLighting;
+					if (ImGui::Combo("Lighting Mode", &lighting, lightingTypes3, IM_ARRAYSIZE(lightingTypes3))) {
+						inst.materialData->enableLighting = lighting;
 					}
-					ImGui::TreePop();
-				}
-				ImGui::PopID();
-			}
-			ImGui::EndTabItem();
-		}
-
-		if (ImGui::BeginTabItem("Central Model")) {
-			ImGui::Checkbox("Show Central Model", &showModel);
-			if (showModel) {
-				int planeBlendIdx = static_cast<int>(planeBlendMode_);
-				if (ImGui::Combo("Blend Mode", &planeBlendIdx, blendModeNames, IM_ARRAYSIZE(blendModeNames))) {
-					planeBlendMode_ = static_cast<BlendMode>(planeBlendIdx);
-				}
-
-				const char* lightingTypes[] = { "None (0)", "Lambert (1)", "Half Lambert (2)" };
-				if (ImGui::CollapsingHeader("Material & Lighting", ImGuiTreeNodeFlags_DefaultOpen)) {
-					ImGui::ColorEdit4("Material Color", &materialData->color.x);
-					int lightingType = materialData->enableLighting;
-					if (ImGui::Combo("Lighting Mode", &lightingType, lightingTypes, static_cast<int>(std::size(lightingTypes)))) {
-						materialData->enableLighting = lightingType;
-					}
-				}
-				if (ImGui::CollapsingHeader("Transform & UV")) {
-					ImGui::SliderFloat3("Rotate", sphereRotate, 0.0f, 360.0f);
-					ImGui::SliderFloat2("UV Scale", uiUVScale, 0.1f, 10.0f);
-					ImGui::SliderFloat("UV Rotate", &uiUVRotate, -360.0f, 360.0f);
-					ImGui::SliderFloat2("UV Translate", uiUVTranslate, -5.0f, 5.0f);
-				}
-				if (ImGui::CollapsingHeader("Texture Select")) {
-					ImGui::Checkbox("use MonsterBall Texture", &useMonsterBall);
-				}
-			}
-			ImGui::EndTabItem();
-		}
-
-		if (ImGui::BeginTabItem("Sphere")) {
-			ImGui::Checkbox("Show Sphere", &showSphere);
-			if (showSphere) {
-				int sphereBlendIdx = static_cast<int>(sphereBlendMode_);
-				if (ImGui::Combo("Blend Mode", &sphereBlendIdx, blendModeNames, IM_ARRAYSIZE(blendModeNames))) {
-					sphereBlendMode_ = static_cast<BlendMode>(sphereBlendIdx);
-				}
-
-				const char* lightingTypes[] = { "None (0)", "Lambert (1)", "Half Lambert (2)", "Phong (3)", "Blinn-Phong (4)" };
-				if (ImGui::CollapsingHeader("Material & Lighting", ImGuiTreeNodeFlags_DefaultOpen)) {
-					ImGui::ColorEdit4("Material Color", &sphereMaterialData->color.x);
-					int sphereLighting = sphereMaterialData->enableLighting;
-					if (ImGui::Combo("Lighting Mode", &sphereLighting, lightingTypes, static_cast<int>(std::size(lightingTypes)))) {
-						sphereMaterialData->enableLighting = sphereLighting;
-					}
-					ImGui::DragFloat("Shininess", &sphereMaterialData->shininess, 0.5f, 1.0f, 256.0f);
-				}
-
-				if (ImGui::CollapsingHeader("Transform & UV")) {
-					ImGui::SliderFloat3("Scale", &sphereTransform.scale.x, 0.1f, 10.0f);
-					ImGui::SliderFloat3("Translate", &sphereTransform.translate.x, -10.0f, 10.0f);
-					ImGui::SliderFloat2("UV Scale", uiSphereUVScale, 0.1f, 10.0f);
-					ImGui::SliderFloat("UV Rotate", &uiSphereUVRotate, -360.0f, 360.0f);
-					ImGui::SliderFloat2("UV Translate", uiSphereUVTranslate, -5.0f, 5.0f);
-				}
-				if (ImGui::CollapsingHeader("Texture Select")) {
-					ImGui::RadioButton("Sphere: uvChecker", &sphereTextureIndex, 0); ImGui::SameLine();
-					ImGui::RadioButton("Sphere: MonsterBall", &sphereTextureIndex, 1); ImGui::SameLine();
-					ImGui::RadioButton("Sphere: Model Texture", &sphereTextureIndex, 2);
-				}
-			}
-			ImGui::EndTabItem();
-		}
-
-		if (ImGui::BeginTabItem("Sprite")) {
-			ImGui::Checkbox("Show Sprite", &showSprite);
-			if (showSprite) {
-				int spriteBlendIdx = static_cast<int>(spriteBlendMode_);
-				if (ImGui::Combo("Blend Mode", &spriteBlendIdx, blendModeNames, IM_ARRAYSIZE(blendModeNames))) {
-					spriteBlendMode_ = static_cast<BlendMode>(spriteBlendIdx);
-				}
-
-				if (ImGui::CollapsingHeader("Material & Lighting", ImGuiTreeNodeFlags_DefaultOpen)) {
-					ImGui::ColorEdit4("Material Color", &spriteMaterialData->color.x);
-					const char* lightingTypes[] = { "None (0)", "Lambert (1)", "Half Lambert (2)" };
-					int spriteLighting = spriteMaterialData->enableLighting;
-					if (ImGui::Combo("Lighting Mode", &spriteLighting, lightingTypes, static_cast<int>(std::size(lightingTypes)))) {
-						spriteMaterialData->enableLighting = spriteLighting;
-					}
-				}
-				if (ImGui::CollapsingHeader("Screen Position & Size")) {
-					ImGui::SliderFloat2("Position (Pixel)", uiSpritePosition, 0.0f, 1280.0f);
-					ImGui::SliderFloat2("Size (Pixel)", uiSpriteSize, 1.0f, 1280.0f);
 				}
 				if (ImGui::CollapsingHeader("UV Transform")) {
-					ImGui::SliderFloat2("UV Scale", uiSpriteUVScale, 0.1f, 10.0f);
-					ImGui::SliderFloat("UV Rotate", &uiSpriteUVRotate, -360.0f, 360.0f);
-					ImGui::SliderFloat2("UV Translate", uiSpriteUVTranslate, -5.0f, 5.0f);
+					ImGui::DragFloat2("UV Scale", inst.uiUVScale, 0.05f, 0.1f, 10.0f);
+					ImGui::DragFloat("UV Rotate", &inst.uiUVRotate, 1.0f, -360.0f, 360.0f);
+					ImGui::DragFloat2("UV Translate", inst.uiUVTranslate, 0.05f, -5.0f, 5.0f);
 				}
-				if (ImGui::CollapsingHeader("Texture Select")) {
-					ImGui::RadioButton("Sprite: uvChecker", &spriteTextureIndex, 0); ImGui::SameLine();
-					ImGui::RadioButton("Sprite: MonsterBall", &spriteTextureIndex, 1); ImGui::SameLine();
-					ImGui::RadioButton("Sprite: Model Texture", &spriteTextureIndex, 2);
+				if (ImGui::CollapsingHeader("Texture", ImGuiTreeNodeFlags_DefaultOpen)) {
+					ImGui::RadioButton("Default / Dropped", &inst.textureIndex, 0); ImGui::SameLine();
+					ImGui::RadioButton("MonsterBall", &inst.textureIndex, 1); ImGui::SameLine();
+					ImGui::RadioButton("uvChecker", &inst.textureIndex, 2);
+					DrawTextureDropTarget("Drop PNG Here (Model)", inst.defaultSrvGpuHandle, &inst.textureIndex);
+				}
+
+				// 砂漠モード時の playerModel_ コライダー設定
+				if (sceneMode_ == 1 && model == playerModel_) {
+					if (ImGui::CollapsingHeader("Desert Collider", ImGuiTreeNodeFlags_DefaultOpen)) {
+						ImGui::DragFloat3("Collider Offset", &playerColliderOffset_.x, 0.05f, -10.0f, 10.0f);
+						ImGui::DragFloat("Collider Radius", &playerColliderBaseRadius_, 0.05f, 0.1f, 10.0f);
+						if (particle_) {
+							ImGui::Text("Sand Hit Count: %u", particle_->GetCollisionHitCount());
+						}
+					}
 				}
 			}
-			ImGui::EndTabItem();
 		}
+		break;
 
-		if (ImGui::BeginTabItem("Particle")) {
-			ImGui::Checkbox("Show Particle", &showParticles);
-			if (showParticles && particle_) {
-				particle_->DrawImGui();
+	case InspectorTarget::CentralPlane:
+		ImGui::Checkbox("Show Central Model", &showModel);
+		if (showModel) {
+			int blendIdx = static_cast<int>(planeBlendMode_);
+			if (ImGui::Combo("Blend Mode", &blendIdx, blendModeNames, IM_ARRAYSIZE(blendModeNames))) {
+				planeBlendMode_ = static_cast<BlendMode>(blendIdx);
 			}
-			ImGui::EndTabItem();
+			if (ImGui::CollapsingHeader("Material & Lighting", ImGuiTreeNodeFlags_DefaultOpen)) {
+				ImGui::ColorEdit4("Color", &materialData->color.x);
+				int lightingType = materialData->enableLighting;
+				if (ImGui::Combo("Lighting Mode", &lightingType, lightingTypes3, IM_ARRAYSIZE(lightingTypes3))) {
+					materialData->enableLighting = lightingType;
+				}
+			}
+			if (ImGui::CollapsingHeader("Transform & UV", ImGuiTreeNodeFlags_DefaultOpen)) {
+				ImGui::DragFloat3("Rotate", sphereRotate, 1.0f, 0.0f, 360.0f);
+				ImGui::DragFloat2("UV Scale", uiUVScale, 0.05f, 0.1f, 10.0f);
+				ImGui::DragFloat("UV Rotate", &uiUVRotate, 1.0f, -360.0f, 360.0f);
+				ImGui::DragFloat2("UV Translate", uiUVTranslate, 0.05f, -5.0f, 5.0f);
+			}
+			if (ImGui::CollapsingHeader("Texture", ImGuiTreeNodeFlags_DefaultOpen)) {
+				if (ImGui::Checkbox("Use MonsterBall Texture", &useMonsterBall)) {
+					customPlaneTexture_.ptr = 0;
+				}
+				DrawTextureDropTarget("Drop PNG Here (Plane)", customPlaneTexture_);
+			}
 		}
+		break;
 
-		ImGui::EndTabBar();
+	case InspectorTarget::Sphere:
+		ImGui::Checkbox("Show Sphere", &showSphere);
+		if (showSphere) {
+			int blendIdx = static_cast<int>(sphereBlendMode_);
+			if (ImGui::Combo("Blend Mode", &blendIdx, blendModeNames, IM_ARRAYSIZE(blendModeNames))) {
+				sphereBlendMode_ = static_cast<BlendMode>(blendIdx);
+			}
+			if (ImGui::CollapsingHeader("Material & Lighting", ImGuiTreeNodeFlags_DefaultOpen)) {
+				ImGui::ColorEdit4("Color", &sphereMaterialData->color.x);
+				int sphereLighting = sphereMaterialData->enableLighting;
+				if (ImGui::Combo("Lighting Mode", &sphereLighting, lightingTypes5, IM_ARRAYSIZE(lightingTypes5))) {
+					sphereMaterialData->enableLighting = sphereLighting;
+				}
+				ImGui::DragFloat("Shininess", &sphereMaterialData->shininess, 0.5f, 1.0f, 256.0f);
+			}
+			if (ImGui::CollapsingHeader("Transform & UV", ImGuiTreeNodeFlags_DefaultOpen)) {
+				ImGui::DragFloat3("Position", &sphereTransform.translate.x, 0.05f);
+				ImGui::DragFloat3("Scale", &sphereTransform.scale.x, 0.05f, 0.1f, 10.0f);
+				ImGui::DragFloat2("UV Scale", uiSphereUVScale, 0.05f, 0.1f, 10.0f);
+				ImGui::DragFloat("UV Rotate", &uiSphereUVRotate, 1.0f, -360.0f, 360.0f);
+				ImGui::DragFloat2("UV Translate", uiSphereUVTranslate, 0.05f, -5.0f, 5.0f);
+			}
+			if (ImGui::CollapsingHeader("Texture", ImGuiTreeNodeFlags_DefaultOpen)) {
+				if (ImGui::RadioButton("uvChecker", &sphereTextureIndex, 0)) { customSphereTexture_.ptr = 0; } ImGui::SameLine();
+				if (ImGui::RadioButton("MonsterBall", &sphereTextureIndex, 1)) { customSphereTexture_.ptr = 0; } ImGui::SameLine();
+				if (ImGui::RadioButton("Model", &sphereTextureIndex, 2)) { customSphereTexture_.ptr = 0; }
+				DrawTextureDropTarget("Drop PNG Here (Sphere)", customSphereTexture_);
+			}
+		}
+		break;
+
+	case InspectorTarget::Sprite:
+		ImGui::Checkbox("Show Sprite", &showSprite);
+		if (showSprite) {
+			int blendIdx = static_cast<int>(spriteBlendMode_);
+			if (ImGui::Combo("Blend Mode", &blendIdx, blendModeNames, IM_ARRAYSIZE(blendModeNames))) {
+				spriteBlendMode_ = static_cast<BlendMode>(blendIdx);
+			}
+			if (ImGui::CollapsingHeader("Material & Lighting", ImGuiTreeNodeFlags_DefaultOpen)) {
+				ImGui::ColorEdit4("Color", &spriteMaterialData->color.x);
+				int spriteLighting = spriteMaterialData->enableLighting;
+				if (ImGui::Combo("Lighting Mode", &spriteLighting, lightingTypes3, IM_ARRAYSIZE(lightingTypes3))) {
+					spriteMaterialData->enableLighting = spriteLighting;
+				}
+			}
+			if (ImGui::CollapsingHeader("Screen Position & Size", ImGuiTreeNodeFlags_DefaultOpen)) {
+				ImGui::DragFloat2("Position (px)", uiSpritePosition, 1.0f, 0.0f, 1280.0f);
+				ImGui::DragFloat2("Size (px)", uiSpriteSize, 1.0f, 1.0f, 1280.0f);
+			}
+			if (ImGui::CollapsingHeader("UV Transform")) {
+				ImGui::DragFloat2("UV Scale", uiSpriteUVScale, 0.05f, 0.1f, 10.0f);
+				ImGui::DragFloat("UV Rotate", &uiSpriteUVRotate, 1.0f, -360.0f, 360.0f);
+				ImGui::DragFloat2("UV Translate", uiSpriteUVTranslate, 0.05f, -5.0f, 5.0f);
+			}
+			if (ImGui::CollapsingHeader("Texture", ImGuiTreeNodeFlags_DefaultOpen)) {
+				if (ImGui::RadioButton("uvChecker", &spriteTextureIndex, 0)) { customSpriteTexture_.ptr = 0; } ImGui::SameLine();
+				if (ImGui::RadioButton("MonsterBall", &spriteTextureIndex, 1)) { customSpriteTexture_.ptr = 0; } ImGui::SameLine();
+				if (ImGui::RadioButton("Model", &spriteTextureIndex, 2)) { customSpriteTexture_.ptr = 0; }
+				DrawTextureDropTarget("Drop PNG Here (Sprite)", customSpriteTexture_);
+			}
+		}
+		break;
+
+	case InspectorTarget::DirectionalLight:
+		ImGui::Text("Directional Light");
+		ImGui::Separator();
+		ImGui::ColorEdit4("Color", &directionalLightData->color.x);
+		ImGui::SliderFloat3("Direction", uiLightDirection, -1.0f, 1.0f);
+		ImGui::SliderFloat("Intensity", &directionalLightData->intensity, 0.0f, 5.0f);
+		break;
+
+	case InspectorTarget::PointLight:
+		LightManger::GetInstance()->DrawPointLightImGui();
+		break;
+
+	case InspectorTarget::Particle:
+		ImGui::Checkbox("Show Particle", &showParticles);
+		if (showParticles && particle_) {
+			particle_->DrawImGui();
+		}
+		break;
+
+	case InspectorTarget::Sound:
+		ImGui::Text("Audio Control");
+		ImGui::Separator();
+		if (ImGui::Button("Play Fanfare", ImVec2(140, 32))) {
+			soundManager->SoundPlayWave(soundData);
+		}
+		break;
 	}
+
 	ImGui::End();
 #endif
 }
@@ -786,6 +1052,9 @@ void GameScene::Draw() {
 
 		auto& inst = planeModel->instances[0];
 		D3D12_GPU_DESCRIPTOR_HANDLE currentTextureHandle = useMonsterBall ? textureSrvHandleGPU2 : textureSrvHandleGPU1;
+		if (customPlaneTexture_.ptr != 0) {
+			currentTextureHandle = customPlaneTexture_;
+		}
 		commandList->SetGraphicsRootConstantBufferView(0, materialResource->GetGPUVirtualAddress());
 		commandList->SetGraphicsRootConstantBufferView(1, directionalLightResource->GetGPUVirtualAddress());
 		commandList->SetGraphicsRootConstantBufferView(2, wvpResource->GetGPUVirtualAddress());
@@ -805,6 +1074,9 @@ void GameScene::Draw() {
 		}
 		else if (sphereTextureIndex == 2) {
 			currentSphereTextureHandle = textureSrvHandleGPU1;
+		}
+		if (customSphereTexture_.ptr != 0) {
+			currentSphereTextureHandle = customSphereTexture_;
 		}
 
 		commandList->SetGraphicsRootConstantBufferView(0, sphereMaterialResource->GetGPUVirtualAddress());
@@ -831,6 +1103,9 @@ void GameScene::Draw() {
 		}
 		else if (spriteTextureIndex == 2) {
 			currentSpriteTextureHandle = textureSrvHandleGPU1;
+		}
+		if (customSpriteTexture_.ptr != 0) {
+			currentSpriteTextureHandle = customSpriteTexture_;
 		}
 
 		commandList->SetGraphicsRootConstantBufferView(0, spriteMaterialResource->GetGPUVirtualAddress());

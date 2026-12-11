@@ -23,4 +23,6 @@ private:
 	TransformationMatrix* wvpData_ = nullptr;
 
 	D3D12_GPU_DESCRIPTOR_HANDLE textureHandle_{};
+
+	Microsoft::WRL::ComPtr<ID3D12Resource> dummyCbvResource_;
 };

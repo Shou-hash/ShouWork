@@ -41,6 +41,8 @@ public:
 	// コマンドリストに指定したブレンドモードのPipeline Stateをセット
 	void SetPipelineState(ID3D12GraphicsCommandList* commandList, BlendMode blendMode);
 
+	// 全PSOの解放
+	void Finalize();
 private:
 	BlendManager() = default;
 	~BlendManager() = default;

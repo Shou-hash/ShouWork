@@ -2,6 +2,8 @@
 #include "Engine/Base/BaseScene.h"
 #include "Engine/2d/TextureManager.h"
 #include "SrvManager.h"
+#include "Engine/2d/ContentBrowserPanel.h"
+#include "Engine/2d/ImGuiManager.h"
 
 class WinApp;
 
@@ -23,6 +25,10 @@ public:
 
 	// ImGuiを描画
 	void DrawImGui();
+	void DrawToolbarPanel();
+	void DrawSceneViewportPanel();
+	void DrawHierarchyPanel();
+	void DrawInspectorPanel();
 
 	// 単色背景(white1x1.png を画面全体に引き伸ばす)
 	void InitializeBackground(ID3D12Device* device);
@@ -33,6 +39,19 @@ public:
 	void LoadGameData(const std::string& filePath = "save_data.json");
 
 private:
+	// Unity風Inspectorの選択対象
+	enum class InspectorTarget {
+		None,
+		Model,
+		CentralPlane,
+		Sphere,
+		Sprite,
+		DirectionalLight,
+		PointLight,
+		Particle,
+		Sound
+	};
+
 	// SrvManager 保持用ポインタ
 	SrvManager* srvManager_ = nullptr;
 
@@ -146,4 +165,30 @@ private:
 	BlendMode planeBlendMode_ = kBlendModeNormal;
 	BlendMode sphereBlendMode_ = kBlendModeNormal;
 	BlendMode spriteBlendMode_ = kBlendModeNormal;
+
+	// コンテンツブラウザ & ドラッグ&ドロップ用テクスチャ
+	ContentBrowserPanel contentBrowser_;
+	D3D12_GPU_DESCRIPTOR_HANDLE customPlaneTexture_{};
+	D3D12_GPU_DESCRIPTOR_HANDLE customSphereTexture_{};
+	D3D12_GPU_DESCRIPTOR_HANDLE customSpriteTexture_{};
+
+	// Hierarchy / Inspector 選択状態
+	InspectorTarget selectedTarget_ = InspectorTarget::None;
+	int selectedModelIndex_ = -1;
+	int selectedMeshIndex_ = 0;
+
+	// Unity風 Scene ビューポート状態＆エディタ表示設定
+	bool showDemoWindow_ = false;
+	bool resetDockLayout_ = false;
+	EditorLayoutPreset layoutPreset_ = EditorLayoutPreset::UnityDefault;
+	bool isSceneHovered_ = false;
+	float sceneImageMin_[2] = { 0.0f, 0.0f };
+	float sceneImageSize_[2] = { 1280.0f, 720.0f };
+
+	// 各エディタパネルの表示状態（Windowメニューから開閉可能）
+	bool showToolbar_ = true;
+	bool showScene_ = true;
+	bool showHierarchy_ = true;
+	bool showInspector_ = true;
+	bool showContentBrowser_ = true;
 };

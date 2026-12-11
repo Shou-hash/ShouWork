@@ -154,6 +154,7 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(struct Transform, scale, rotate, translate)
 #include "Engine/Base/BlendManager.h"
 #include "Engine/Input/Input.h"
 #include "Engine/Base/Particle.h"
+#include "Engine/2d/ContentBrowserPanel.h"
 
 // =========================================================
 // 6. Pragma comments & 関数プロトタイプ宣言

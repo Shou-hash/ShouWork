@@ -25,6 +25,14 @@ void TitleScene::Initialize()
 	materialData_->color = Vector4(1.0f, 1.0f, 1.0f, 1.0f);
 	materialData_->enableLighting = 0;
 	materialData_->uvTransform = MakeIdentity4x4();
+	materialData_->shininess = 1.0f;
+
+	// ルートスロット[4](Camera) / [5](PointLight) 用の256バイトゼロ埋めダミーCBV
+	dummyCbvResource_ = CreateBufferResource(device, 256);
+	void* dummyPtr = nullptr;
+	dummyCbvResource_->Map(0, nullptr, &dummyPtr);
+	std::memset(dummyPtr, 0, 256);
+	dummyCbvResource_->Unmap(0, nullptr);
 
 	// ルートシグネチャが要求するので平行光源も用意する
 	lightResource_ = CreateBufferResource(device, sizeof(DirectionalLight));
@@ -40,10 +48,15 @@ void TitleScene::Initialize()
 	Matrix4x4 projection = MakeOrthographicMatrix(0.0f, 1280.0f, 0.0f, 720.0f, 0.0f, 100.0f);
 	wvpData_->WVP = Multiply(world, projection);
 	wvpData_->World = world;
+	wvpData_->WorldInverseTranspose = MakeIdentity4x4();
 }
 
 void TitleScene::Finalize()
 {
+	// Multi-Viewport含めGPU実行完了を待ってからリソースを解放
+	if (ctx_.dxCommon) {
+		ctx_.dxCommon->WaitForGPU();
+	}
 	input_.reset();
 }
 
@@ -51,14 +64,47 @@ void TitleScene::Update()
 {
 	input_->Update();
 
+	bool startRequested = false;
+
 #ifdef USE_IMGUI
-	ImGui::Begin("Title");
-	ImGui::Text("Press SPACE to start");
+	// オフスクリーン描画結果（タイトル画面）をメインビューポート全面に表示
+	const ImGuiViewport* mainVp = ImGui::GetMainViewport();
+	const D3D12_GPU_DESCRIPTOR_HANDLE sceneSrv = ctx_.dxCommon->GetSceneSrvHandle();
+	if (sceneSrv.ptr != 0) {
+		ImVec2 pMin = mainVp->Pos;
+		ImVec2 pMax(mainVp->Pos.x + mainVp->Size.x, mainVp->Pos.y + mainVp->Size.y);
+		ImGui::GetBackgroundDrawList(const_cast<ImGuiViewport*>(mainVp))->AddImage(
+			static_cast<ImTextureID>(sceneSrv.ptr),
+			pMin,
+			pMax
+		);
+	}
+
+	// 画面下部中央にシンプルなスタートUIを表示
+	ImGui::SetNextWindowPos(
+		ImVec2(mainVp->Pos.x + mainVp->Size.x * 0.5f, mainVp->Pos.y + mainVp->Size.y * 0.82f),
+		ImGuiCond_Always,
+		ImVec2(0.5f, 0.5f)
+	);
+	ImGuiWindowFlags flags =
+		ImGuiWindowFlags_NoDecoration |
+		ImGuiWindowFlags_AlwaysAutoResize |
+		ImGuiWindowFlags_NoSavedSettings |
+		ImGuiWindowFlags_NoFocusOnAppearing |
+		ImGuiWindowFlags_NoNav |
+		ImGuiWindowFlags_NoMove;
+
+	ImGui::SetNextWindowBgAlpha(0.65f);
+	if (ImGui::Begin("##TitleOverlay", nullptr, flags)) {
+		ImGui::TextUnformatted("Press SPACE to start");
+		if (ImGui::Button("Start Editor", ImVec2(180.0f, 32.0f))) {
+			startRequested = true;
+		}
+	}
 	ImGui::End();
 #endif
 
-	// SPACEでゲームシーンへ(予約するだけ。切り替えはシーンマネージャが次フレームで行う)
-	if (input_->TriggerKey(DIK_SPACE)) {
+	if (startRequested || input_->TriggerKey(DIK_SPACE)) {
 		SceneManager::GetInstance()->ChangeScene("GAMEPLAY");
 	}
 }
@@ -73,6 +119,8 @@ void TitleScene::Draw()
 	commandList->SetGraphicsRootConstantBufferView(1, lightResource_->GetGPUVirtualAddress());
 	commandList->SetGraphicsRootConstantBufferView(2, wvpResource_->GetGPUVirtualAddress());
 	commandList->SetGraphicsRootDescriptorTable(3, textureHandle_);
+	commandList->SetGraphicsRootConstantBufferView(4, dummyCbvResource_->GetGPUVirtualAddress());
+	commandList->SetGraphicsRootConstantBufferView(5, dummyCbvResource_->GetGPUVirtualAddress());
 	commandList->IASetVertexBuffers(0, 1, &inst.vertexBufferView);
 	commandList->DrawInstanced(inst.vertexCount, 1, 0, 0);
 }

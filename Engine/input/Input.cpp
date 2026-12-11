@@ -15,8 +15,10 @@ void Input::Initialize(HINSTANCE hInstance, HWND hwnd) {
     hr = keyboard_->SetDataFormat(&c_dfDIKeyboard);
     assert(SUCCEEDED(hr));
 
+    // Multi-Viewportで別OSウィンドウへ切り出したパネル操作中も入力を受け取るため BACKGROUND を使用
+    // （他アプリ操作中の誤反応は Update() 内のプロセスIDチェックで防止）
     hr = keyboard_->SetCooperativeLevel(
-        hwnd, DISCL_FOREGROUND | DISCL_NONEXCLUSIVE | DISCL_NOWINKEY);
+        hwnd, DISCL_BACKGROUND | DISCL_NONEXCLUSIVE);
     assert(SUCCEEDED(hr));
 }
 
@@ -24,9 +26,23 @@ void Input::Update() {
     // 前フレームのキー状態を保存
     std::memcpy(keyPre_, key_, sizeof(key_));
 
-    // キーボードの入力状態を取得
+    // 自プロセスのウィンドウ（メインまたは切り出しパネル）がフォアグラウンドでない場合は無効化
+    HWND fgWnd = GetForegroundWindow();
+    DWORD fgPid = 0;
+    if (fgWnd) {
+        GetWindowThreadProcessId(fgWnd, &fgPid);
+    }
+    if (fgPid != GetCurrentProcessId()) {
+        std::memset(key_, 0, sizeof(key_));
+        return;
+    }
+
+    // キーボードの入力状態を取得（失敗時はクリアして誤残留を防止）
     keyboard_->Acquire();
-    keyboard_->GetDeviceState(sizeof(key_), key_);
+    HRESULT hr = keyboard_->GetDeviceState(sizeof(key_), key_);
+    if (FAILED(hr)) {
+        std::memset(key_, 0, sizeof(key_));
+    }
 }
 
 bool Input::PushKey(uint8_t keyNumber) const {

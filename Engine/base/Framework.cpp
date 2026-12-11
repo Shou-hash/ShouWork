@@ -18,6 +18,9 @@ void Framework::Initialize()
 	srvManager_ = std::make_unique<SrvManager>();
 	srvManager_->Initialize(dxCommon_.get());
 
+	// Unity風 Scene ビュー用オフスクリーンレンダーターゲット初期化
+	dxCommon_->InitializeSceneRenderTarget(srvManager_.get());
+
 	// TextureManager
 	TextureManager::GetInstance()->Initialize(dxCommon_.get(), srvManager_.get());
 
@@ -57,22 +60,38 @@ void Framework::Initialize()
 
 void Framework::Finalize()
 {
-	// 初期化と逆順
+	BlendManager::GetInstance()->Finalize();
+
+	// GPU実行完了を待ってから安全に破棄（Multi-Viewport含む）
+	if (dxCommon_) {
+		dxCommon_->WaitForGPU();
+	}
+
 	SceneManager::GetInstance()->Finalize();
 	ModelLoader::Finalize();
 	LightManger::GetInstance()->Finalize();
-	sceneFactory_.reset(); // シーン工場の解放
+	sceneFactory_.reset();
 	imguiManager_->Finalize();
 	TextureManager::GetInstance()->Finalize();
+	if (dxCommon_) {
+		dxCommon_->Finalize();
+	}
 	winApp_->Finalize();
 	CoUninitialize();
 }
 
 void Framework::Update()
 {
-	// ウィンドウが閉じられたら終了リクエスト
+	// ウィンドウが閉じられたら即終了リクエスト（余計なImGuiフレームを回さない）
 	if (winApp_->ProcessMessage()) {
 		endRequest_ = true;
+		return;
+	}
+
+	// メインウィンドウがリサイズされたらスワップチェーンを追従
+	uint32_t newW = 0, newH = 0;
+	if (winApp_->ConsumeResize(newW, newH)) {
+		dxCommon_->ResizeSwapChain(newW, newH);
 	}
 
 	// ImGui受付 → シーンマネージャの更新(切り替え + 実行中シーン) → 受付終了

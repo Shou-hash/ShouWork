@@ -17,17 +17,28 @@ void MyGame::Initialize()
 
 void MyGame::Draw()
 {
-	// 描画前処理
-	dxCommon_->PreDraw();
+	// ---------------------------------------------------------
+	// 1. オフスクリーン描画パス（3Dシーン・背景・パーティクル）
+	// ---------------------------------------------------------
+	dxCommon_->PreDrawScene();
 	srvManager_->PreDraw();
 	dxCommon_->GetCommandList()->SetGraphicsRootSignature(rootSignature_.Get());
-
-	// シーンの描画
 	SceneManager::GetInstance()->Draw();
+	dxCommon_->PostDrawScene();
 
-	// ImGui描画(全Drawの最後、PostDrawの直前)
-	imguiManager_->Draw();
+	// ---------------------------------------------------------
+	// 2. バックバッファ描画パス（メインウィンドウのImGui描画を記録）
+	// ---------------------------------------------------------
+	dxCommon_->PreDraw();
+	srvManager_->PreDraw();
+	imguiManager_->Draw(false);
 
-	// 描画後処理(60FPS固定)
+	// メインのコマンドリスト実行・Present・GPU同期(60FPS固定)
 	dxCommon_->PostDraw();
+
+	// ---------------------------------------------------------
+	// 3. メインウィンドウ外へ切り離された独立OSウィンドウ群を描画
+	//    ※メイン側のScene描画＆バリア遷移が完了済みなので安全
+	// ---------------------------------------------------------
+	imguiManager_->DrawPlatformWindows();
 }

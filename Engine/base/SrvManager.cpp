@@ -2,7 +2,7 @@
 #include "Engine/Base/DirectXCommon.h"
 #include <cassert>
 
-const uint32_t SrvManager::kMaxSRVCount = 512;
+const uint32_t SrvManager::kMaxSRVCount = 2048;
 
 void SrvManager::Initialize(DirectXCommon* dxCommon)
 {

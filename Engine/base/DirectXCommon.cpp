@@ -1,5 +1,6 @@
 #include "Engine/Base/DirectXCommon.h"
 #include "Engine/Base/WinApp.h"
+#include "Engine/Base/SrvManager.h"
 
 // =========================================================
 // 1. ユーティリティ関数の実装
@@ -467,12 +468,16 @@ void DirectXCommon::InitializeSwapChain(WinApp* winApp) {
 	assert(SUCCEEDED(hr));
 	hr = swapChain1.As(&swapChain_);
 	assert(SUCCEEDED(hr));
+
+	// Alt+Enter による予期せぬフルスクリーン化（Multi-Viewportとの競合）を防止
+	dxgiFactory_->MakeWindowAssociation(winApp->GetHwnd(), DXGI_MWA_NO_ALT_ENTER);
 }
 
 void DirectXCommon::InitializeRenderTargets() {
 	descriptorSize_ = device_->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
 
-	rtvDescriptorHeap_ = CreateDescriptorHeap(device_.Get(), D3D12_DESCRIPTOR_HEAP_TYPE_RTV, 2, false);
+	// SwapChain用(2) + オフスクリーンScene用(1) = 計3個確保
+	rtvDescriptorHeap_ = CreateDescriptorHeap(device_.Get(), D3D12_DESCRIPTOR_HEAP_TYPE_RTV, 3, false);
 	srvDescriptorHeap_ = CreateDescriptorHeap(device_.Get(), D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 128, true);
 
 	for (UINT i = 0; i < 2; ++i) {
@@ -480,7 +485,7 @@ void DirectXCommon::InitializeRenderTargets() {
 		assert(SUCCEEDED(hr));
 
 		D3D12_RENDER_TARGET_VIEW_DESC rtvDesc{};
-		rtvDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
+		rtvDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
 		rtvDesc.ViewDimension = D3D12_RTV_DIMENSION_TEXTURE2D;
 
 		rtvHandles_[i] = GetCPUDescriptorHandle(rtvDescriptorHeap_.Get(), device_->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_RTV), i);
@@ -511,7 +516,8 @@ void DirectXCommon::InitializeDepthBuffer(WinApp* winApp) {
 		D3D12_RESOURCE_STATE_DEPTH_WRITE, &depthClearValue, IID_PPV_ARGS(&depthStencilResource_));
 	assert(SUCCEEDED(hr));
 
-	dsvDescriptorHeap_ = CreateDescriptorHeap(device_.Get(), D3D12_DESCRIPTOR_HEAP_TYPE_DSV, 1, false);
+	// メイン用(1) + オフスクリーンScene用(1) = 計2個確保
+	dsvDescriptorHeap_ = CreateDescriptorHeap(device_.Get(), D3D12_DESCRIPTOR_HEAP_TYPE_DSV, 2, false);
 	D3D12_DEPTH_STENCIL_VIEW_DESC dsvDesc{};
 	dsvDesc.Format = DXGI_FORMAT_D24_UNORM_S8_UINT;
 	dsvDesc.ViewDimension = D3D12_DSV_DIMENSION_TEXTURE2D;
@@ -543,8 +549,8 @@ void DirectXCommon::PreDraw() {
 	commandList_->ClearRenderTargetView(rtvHandles_[backBufferIndex], clearColor, 0, nullptr);
 	commandList_->ClearDepthStencilView(dsvHandle, D3D12_CLEAR_FLAG_DEPTH, 1.0f, 0, 0, nullptr);
 
-	D3D12_VIEWPORT viewport{ 0.0f, 0.0f, static_cast<float>(WinApp::kWindowWidth), static_cast<float>(WinApp::kWindowHeight), 0.0f, 1.0f };
-	D3D12_RECT scissorRect{ 0, 0, WinApp::kWindowWidth, WinApp::kWindowHeight };
+	D3D12_VIEWPORT viewport{ 0.0f, 0.0f, static_cast<float>(backBufferWidth_), static_cast<float>(backBufferHeight_), 0.0f, 1.0f };
+	D3D12_RECT scissorRect{ 0, 0, static_cast<LONG>(backBufferWidth_), static_cast<LONG>(backBufferHeight_) };
 
 	commandList_->RSSetViewports(1, &viewport);
 	commandList_->RSSetScissorRects(1, &scissorRect);
@@ -605,4 +611,195 @@ void DirectXCommon::UpdateFixFPS() {
 		}
 	}
 	reference_ = std::chrono::steady_clock::now();
+}
+
+void DirectXCommon::InitializeSceneRenderTarget(SrvManager* srvManager) {
+	// 1. オフスクリーンカラーテクスチャ作成（RTV=SRGB / SRV=UNORM 両立のため TYPELESS）
+	D3D12_RESOURCE_DESC texDesc{};
+	texDesc.Width = WinApp::kWindowWidth;
+	texDesc.Height = WinApp::kWindowHeight;
+	texDesc.MipLevels = 1;
+	texDesc.DepthOrArraySize = 1;
+	texDesc.Format = DXGI_FORMAT_R8G8B8A8_TYPELESS;
+	texDesc.SampleDesc.Count = 1;
+	texDesc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+	texDesc.Flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
+
+	D3D12_HEAP_PROPERTIES heapProps{};
+	heapProps.Type = D3D12_HEAP_TYPE_DEFAULT;
+
+	D3D12_CLEAR_VALUE clearValue{};
+	clearValue.Format = DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
+	clearValue.Color[0] = 0.1f;
+	clearValue.Color[1] = 0.25f;
+	clearValue.Color[2] = 0.5f;
+	clearValue.Color[3] = 1.0f;
+
+	HRESULT hr = device_->CreateCommittedResource(
+		&heapProps,
+		D3D12_HEAP_FLAG_NONE,
+		&texDesc,
+		D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
+		&clearValue,
+		IID_PPV_ARGS(&sceneRenderTarget_));
+	assert(SUCCEEDED(hr));
+
+	// RTV作成（インデックス2）
+	UINT rtvInc = device_->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_RTV);
+	sceneRtvHandle_ = GetCPUDescriptorHandle(rtvDescriptorHeap_.Get(), rtvInc, 2);
+	D3D12_RENDER_TARGET_VIEW_DESC rtvDesc{};
+	rtvDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+	rtvDesc.ViewDimension = D3D12_RTV_DIMENSION_TEXTURE2D;
+	device_->CreateRenderTargetView(sceneRenderTarget_.Get(), &rtvDesc, sceneRtvHandle_);
+
+	// SRV作成（SrvManagerのヒープから確保してImGui::Imageで使えるようにする）
+	sceneSrvIndex_ = srvManager->Allocate();
+	D3D12_SHADER_RESOURCE_VIEW_DESC srvDesc{};
+	srvDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+	srvDesc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+	srvDesc.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+	srvDesc.Texture2D.MipLevels = 1;
+	device_->CreateShaderResourceView(sceneRenderTarget_.Get(), &srvDesc, srvManager->GetCPUDescriptorHandle(sceneSrvIndex_));
+	sceneSrvHandleGPU_ = srvManager->GetGPUDescriptorHandle(sceneSrvIndex_);
+
+	// 2. オフスクリーン用深度バッファ作成（インデックス1）
+	D3D12_RESOURCE_DESC depthDesc{};
+	depthDesc.Width = WinApp::kWindowWidth;
+	depthDesc.Height = WinApp::kWindowHeight;
+	depthDesc.MipLevels = 1;
+	depthDesc.DepthOrArraySize = 1;
+	depthDesc.Format = DXGI_FORMAT_D24_UNORM_S8_UINT;
+	depthDesc.SampleDesc.Count = 1;
+	depthDesc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+	depthDesc.Flags = D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL;
+
+	D3D12_CLEAR_VALUE depthClear{};
+	depthClear.Format = DXGI_FORMAT_D24_UNORM_S8_UINT;
+	depthClear.DepthStencil.Depth = 1.0f;
+
+	hr = device_->CreateCommittedResource(
+		&heapProps,
+		D3D12_HEAP_FLAG_NONE,
+		&depthDesc,
+		D3D12_RESOURCE_STATE_DEPTH_WRITE,
+		&depthClear,
+		IID_PPV_ARGS(&sceneDepthResource_));
+	assert(SUCCEEDED(hr));
+
+	UINT dsvInc = device_->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_DSV);
+	sceneDsvHandle_ = GetCPUDescriptorHandle(dsvDescriptorHeap_.Get(), dsvInc, 1);
+	D3D12_DEPTH_STENCIL_VIEW_DESC dsvDesc{};
+	dsvDesc.Format = DXGI_FORMAT_D24_UNORM_S8_UINT;
+	dsvDesc.ViewDimension = D3D12_DSV_DIMENSION_TEXTURE2D;
+	device_->CreateDepthStencilView(sceneDepthResource_.Get(), &dsvDesc, sceneDsvHandle_);
+}
+
+void DirectXCommon::PreDrawScene() {
+	D3D12_RESOURCE_BARRIER barrier{};
+	barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+	barrier.Transition.pResource = sceneRenderTarget_.Get();
+	barrier.Transition.StateBefore = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+	barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_RENDER_TARGET;
+	commandList_->ResourceBarrier(1, &barrier);
+
+	commandList_->OMSetRenderTargets(1, &sceneRtvHandle_, false, &sceneDsvHandle_);
+
+	float clearColor[] = { 0.1f, 0.25f, 0.5f, 1.0f };
+	commandList_->ClearRenderTargetView(sceneRtvHandle_, clearColor, 0, nullptr);
+	commandList_->ClearDepthStencilView(sceneDsvHandle_, D3D12_CLEAR_FLAG_DEPTH, 1.0f, 0, 0, nullptr);
+
+	D3D12_VIEWPORT viewport{ 0.0f, 0.0f, static_cast<float>(WinApp::kWindowWidth), static_cast<float>(WinApp::kWindowHeight), 0.0f, 1.0f };
+	D3D12_RECT scissorRect{ 0, 0, WinApp::kWindowWidth, WinApp::kWindowHeight };
+	commandList_->RSSetViewports(1, &viewport);
+	commandList_->RSSetScissorRects(1, &scissorRect);
+	commandList_->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+}
+
+void DirectXCommon::PostDrawScene() {
+	D3D12_RESOURCE_BARRIER barrier{};
+	barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+	barrier.Transition.pResource = sceneRenderTarget_.Get();
+	barrier.Transition.StateBefore = D3D12_RESOURCE_STATE_RENDER_TARGET;
+	barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+	commandList_->ResourceBarrier(1, &barrier);
+}
+
+void DirectXCommon::WaitForGPU() {
+	if (!commandQueue_ || !fence_ || !fenceEvent_) {
+		return;
+	}
+	fenceValue_++;
+	commandQueue_->Signal(fence_.Get(), fenceValue_);
+	if (fence_->GetCompletedValue() < fenceValue_) {
+		fence_->SetEventOnCompletion(fenceValue_, fenceEvent_);
+		WaitForSingleObject(fenceEvent_, INFINITE);
+	}
+}
+
+void DirectXCommon::ResizeSwapChain(uint32_t width, uint32_t height) {
+	if (width == 0 || height == 0 || (width == backBufferWidth_ && height == backBufferHeight_)) {
+		return;
+	}
+
+	WaitForGPU();
+
+	// 既存バックバッファを解放してからリサイズ
+	for (UINT i = 0; i < 2; ++i) {
+		swapChainResources_[i].Reset();
+	}
+
+	HRESULT hr = swapChain_->ResizeBuffers(2, width, height, DXGI_FORMAT_R8G8B8A8_UNORM, 0);
+	assert(SUCCEEDED(hr));
+
+	backBufferWidth_ = width;
+	backBufferHeight_ = height;
+
+	UINT rtvInc = device_->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_RTV);
+	for (UINT i = 0; i < 2; ++i) {
+		hr = swapChain_->GetBuffer(i, IID_PPV_ARGS(&swapChainResources_[i]));
+		assert(SUCCEEDED(hr));
+
+		D3D12_RENDER_TARGET_VIEW_DESC rtvDesc{};
+		rtvDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+		rtvDesc.ViewDimension = D3D12_RTV_DIMENSION_TEXTURE2D;
+		rtvHandles_[i] = GetCPUDescriptorHandle(rtvDescriptorHeap_.Get(), rtvInc, i);
+		device_->CreateRenderTargetView(swapChainResources_[i].Get(), &rtvDesc, rtvHandles_[i]);
+	}
+
+	// メイン用深度バッファを再生成
+	depthStencilResource_.Reset();
+	D3D12_RESOURCE_DESC resourceDesc{};
+	resourceDesc.Width = width;
+	resourceDesc.Height = height;
+	resourceDesc.MipLevels = 1;
+	resourceDesc.DepthOrArraySize = 1;
+	resourceDesc.Format = DXGI_FORMAT_D24_UNORM_S8_UINT;
+	resourceDesc.SampleDesc.Count = 1;
+	resourceDesc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+	resourceDesc.Flags = D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL;
+
+	D3D12_HEAP_PROPERTIES heapProperties{};
+	heapProperties.Type = D3D12_HEAP_TYPE_DEFAULT;
+
+	D3D12_CLEAR_VALUE depthClearValue{};
+	depthClearValue.DepthStencil.Depth = 1.0f;
+	depthClearValue.Format = DXGI_FORMAT_D24_UNORM_S8_UINT;
+
+	hr = device_->CreateCommittedResource(
+		&heapProperties, D3D12_HEAP_FLAG_NONE, &resourceDesc,
+		D3D12_RESOURCE_STATE_DEPTH_WRITE, &depthClearValue, IID_PPV_ARGS(&depthStencilResource_));
+	assert(SUCCEEDED(hr));
+
+	D3D12_DEPTH_STENCIL_VIEW_DESC dsvDesc{};
+	dsvDesc.Format = DXGI_FORMAT_D24_UNORM_S8_UINT;
+	dsvDesc.ViewDimension = D3D12_DSV_DIMENSION_TEXTURE2D;
+	device_->CreateDepthStencilView(depthStencilResource_.Get(), &dsvDesc, dsvDescriptorHeap_->GetCPUDescriptorHandleForHeapStart());
+}
+
+void DirectXCommon::Finalize() {
+	WaitForGPU();
+	if (fenceEvent_) {
+		CloseHandle(fenceEvent_);
+		fenceEvent_ = nullptr;
+	}
 }

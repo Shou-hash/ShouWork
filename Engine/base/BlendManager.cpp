@@ -9,12 +9,16 @@ BlendManager* BlendManager::GetInstance() {
 D3D12_BLEND_DESC BlendManager::CreateBlendDesc(BlendMode blendMode) {
 	D3D12_BLEND_DESC blendDesc{};
 	auto& rt = blendDesc.RenderTarget[0];
-	rt.RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
+	// オフスクリーンRTのα値(1.0)を保護する（RGBのみ書き込み）
+	rt.RenderTargetWriteMask =
+		D3D12_COLOR_WRITE_ENABLE_RED |
+		D3D12_COLOR_WRITE_ENABLE_GREEN |
+		D3D12_COLOR_WRITE_ENABLE_BLUE;
 
-	// α値のブレンド設定（基本的には全モード共通）
-	rt.SrcBlendAlpha = D3D12_BLEND_ONE;
+	// α値のブレンド設定（既存のRTのα値を維持）
+	rt.SrcBlendAlpha = D3D12_BLEND_ZERO;
 	rt.BlendOpAlpha = D3D12_BLEND_OP_ADD;
-	rt.DestBlendAlpha = D3D12_BLEND_ZERO;
+	rt.DestBlendAlpha = D3D12_BLEND_ONE;
 
 	switch (blendMode) {
 	case kBlendModeNone: // ブレンドなし
@@ -113,5 +117,11 @@ void BlendManager::SetPipelineState(ID3D12GraphicsCommandList* commandList, Blen
 	uint32_t index = static_cast<uint32_t>(blendMode);
 	if (index < kCountOfBlendMode && pipelineStates_[index]) {
 		commandList->SetPipelineState(pipelineStates_[index].Get());
+	}
+}
+
+void BlendManager::Finalize() {
+	for (auto& pso : pipelineStates_) {
+		pso.Reset();
 	}
 }

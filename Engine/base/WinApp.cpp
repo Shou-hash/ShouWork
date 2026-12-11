@@ -8,9 +8,8 @@
 
 #ifdef USE_IMGUI
 extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam);
-#endif // USE_IMGUI
+#endif
 
-// クラッシュダンプの出力関数定義
 LONG WINAPI ExportDump(EXCEPTION_POINTERS* exception)
 {
 	SYSTEMTIME time;
@@ -38,16 +37,34 @@ LONG WINAPI ExportDump(EXCEPTION_POINTERS* exception)
 	return EXCEPTION_EXECUTE_HANDLER;
 }
 
-// 静的メンバ関数の実装
 LRESULT CALLBACK WinApp::WindowProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
-
 #ifdef USE_IMGUI
 	if (ImGui_ImplWin32_WndProcHandler(hwnd, msg, wparam, lparam)) {
 		return true;
 	}
 #endif
 
+	if (msg == WM_NCCREATE) {
+		auto* createStruct = reinterpret_cast<CREATESTRUCTW*>(lparam);
+		SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(createStruct->lpCreateParams));
+		return DefWindowProc(hwnd, msg, wparam, lparam);
+	}
+
+	auto* self = reinterpret_cast<WinApp*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+
 	switch (msg) {
+	case WM_SIZE:
+		if (self && wparam != SIZE_MINIMIZED) {
+			uint32_t w = LOWORD(lparam);
+			uint32_t h = HIWORD(lparam);
+			if (w > 0 && h > 0 && (w != self->clientWidth_ || h != self->clientHeight_)) {
+				self->clientWidth_ = w;
+				self->clientHeight_ = h;
+				self->isResized_ = true;
+			}
+		}
+		return 0;
+
 	case WM_DESTROY:
 		PostQuitMessage(0);
 		return 0;
@@ -61,6 +78,11 @@ WinApp::~WinApp() {
 }
 
 void WinApp::Initialize(const wchar_t* title) {
+#ifdef USE_IMGUI
+	// ウィンドウ生成前にDPIスケーリングを有効化（マルチモニタでのOS別ウィンドウ化に必須）
+	ImGui_ImplWin32_EnableDpiAwareness();
+#endif
+
 	hInstance_ = GetModuleHandle(nullptr);
 
 	wc_.lpfnWndProc = WindowProc;
@@ -83,23 +105,37 @@ void WinApp::Initialize(const wchar_t* title) {
 		nullptr,
 		nullptr,
 		hInstance_,
-		nullptr);
+		this); // WM_NCCREATE で WinApp* を紐づけ
 
 	ShowWindow(hwnd_, SW_SHOW);
 }
 
 bool WinApp::ProcessMessage() {
 	MSG msg{};
-	if (PeekMessage(&msg, NULL, 0, 0, PM_REMOVE)) {
+	// while で毎フレーム全メッセージを消化（Multi-Viewportドラッグ時の引っかかり防止）
+	while (PeekMessage(&msg, nullptr, 0, 0, PM_REMOVE)) {
+		if (msg.message == WM_QUIT) {
+			return true;
+		}
 		TranslateMessage(&msg);
 		DispatchMessage(&msg);
 	}
-	return msg.message == WM_QUIT;
+	return false;
+}
+
+bool WinApp::ConsumeResize(uint32_t& outWidth, uint32_t& outHeight) {
+	if (!isResized_ || clientWidth_ == 0 || clientHeight_ == 0) {
+		return false;
+	}
+	isResized_ = false;
+	outWidth = clientWidth_;
+	outHeight = clientHeight_;
+	return true;
 }
 
 void WinApp::Finalize() {
 	if (hwnd_) {
-		CloseWindow(hwnd_);
+		DestroyWindow(hwnd_);
 		hwnd_ = nullptr;
 	}
 	if (hInstance_) {

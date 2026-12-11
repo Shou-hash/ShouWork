@@ -6,6 +6,7 @@
 #include <sstream>
 
 class WinApp;
+class SrvManager;
 
 // =========================================================
 // 1. DirectX12 ユーティリティ関数のプロトタイプ宣言
@@ -42,29 +43,48 @@ Microsoft::WRL::ComPtr<ID3D12Resource> UploadTextureData(
 	ID3D12GraphicsCommandList* commandList);
 
 // =========================================================
-// 2. 【条件1】DirectX12 基盤クラスの定義
+// 2. DirectX12 基盤クラスの定義
 // =========================================================
 class DirectXCommon {
 public:
 	// DirectX12基盤の初期化
 	void Initialize(WinApp* winApp);
 
-	// 【条件2】毎フレームの描画前処理と後処理
+	// Unity風Sceneビュー用オフスクリーンレンダーターゲットの初期化
+	void InitializeSceneRenderTarget(SrvManager* srvManager);
+
+	// オフスクリーン3D描画の開始・終了
+	void PreDrawScene();
+	void PostDrawScene();
+
+	// バックバッファ描画の前処理・後処理
 	void PreDraw();
 	void PostDraw();
 
-	// 【条件5】FPS固定機能
+	// FPS固定機能
 	void InitializeFixFPS();
 	void UpdateFixFPS();
 
-	// 【条件4】ComPtrから生ポインタを取り出して返すgetter群
+	// getter群
 	ID3D12Device* GetDevice() const { return device_.Get(); }
 	ID3D12GraphicsCommandList* GetCommandList() const { return commandList_.Get(); }
-	ID3D12CommandQueue* GetCommandQueue() const { return commandQueue_.Get(); } // ← 追加
+	ID3D12CommandQueue* GetCommandQueue() const { return commandQueue_.Get(); }
 	ID3D12DescriptorHeap* GetSrvDescriptorHeap() const { return srvDescriptorHeap_.Get(); }
 	UINT GetDescriptorSize() const { return descriptorSize_; }
 	uint32_t& GetSrvIndexCounter() { return srvIndexCounter_; }
-	size_t GetSwapChainResourcesNum() const { return _countof(swapChainResources_); } // ← 追加
+	size_t GetSwapChainResourcesNum() const { return _countof(swapChainResources_); }
+
+	// Sceneビュー表示用 SRV ハンドル取得
+	D3D12_GPU_DESCRIPTOR_HANDLE GetSceneSrvHandle() const { return sceneSrvHandleGPU_; }
+
+	// ウィンドウサイズ変更時のスワップチェーン＆深度バッファ再生成
+	void ResizeSwapChain(uint32_t width, uint32_t height);
+
+	// GPUのコマンド完了待機（終了時・リサイズ時の安全同期）
+	void WaitForGPU();
+
+	// 終了処理（フェンスハンドル解放含む）
+	void Finalize();
 
 private:
 	void InitializeDevice();
@@ -75,7 +95,6 @@ private:
 	void InitializeFence();
 
 private:
-	// 【条件3】生のReleaseを完全排除し、ComPtrで一括管理
 	Microsoft::WRL::ComPtr<IDXGIFactory7> dxgiFactory_;
 	Microsoft::WRL::ComPtr<ID3D12Device> device_;
 	Microsoft::WRL::ComPtr<ID3D12CommandQueue> commandQueue_;
@@ -89,6 +108,14 @@ private:
 	Microsoft::WRL::ComPtr<ID3D12Resource> depthStencilResource_;
 	Microsoft::WRL::ComPtr<ID3D12Fence> fence_;
 
+	// オフスクリーン Scene 描画用リソース
+	Microsoft::WRL::ComPtr<ID3D12Resource> sceneRenderTarget_;
+	Microsoft::WRL::ComPtr<ID3D12Resource> sceneDepthResource_;
+	D3D12_CPU_DESCRIPTOR_HANDLE sceneRtvHandle_{};
+	D3D12_CPU_DESCRIPTOR_HANDLE sceneDsvHandle_{};
+	D3D12_GPU_DESCRIPTOR_HANDLE sceneSrvHandleGPU_{};
+	uint32_t sceneSrvIndex_ = UINT32_MAX;
+
 	D3D12_CPU_DESCRIPTOR_HANDLE rtvHandles_[2]{};
 	UINT descriptorSize_ = 0;
 	uint32_t srvIndexCounter_ = 0;
@@ -96,6 +123,8 @@ private:
 	uint64_t fenceValue_ = 0;
 	HANDLE fenceEvent_ = nullptr;
 
-	// 【条件5】FPS固定用時刻記録
 	std::chrono::steady_clock::time_point reference_;
+
+	uint32_t backBufferWidth_ = WinApp::kWindowWidth;
+	uint32_t backBufferHeight_ = WinApp::kWindowHeight;
 };

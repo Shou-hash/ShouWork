@@ -9,7 +9,10 @@ SceneManager* SceneManager::GetInstance()
 void SceneManager::ChangeScene(const std::string& sceneName)
 {
 	assert(sceneFactory_);
-	assert(nextScene_ == nullptr);
+	// すでに次シーンが予約済みなら重複生成しない
+	if (nextScene_ != nullptr) {
+		return;
+	}
 
 	// 次シーンを工場に生成させる
 	nextScene_ = sceneFactory_->CreateScene(sceneName);

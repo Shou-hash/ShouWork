@@ -45,8 +45,10 @@ private:
     TextureManager(const TextureManager&) = delete;
     TextureManager& operator=(const TextureManager&) = delete;
 
+    static std::string NormalizePath(const std::string& filePath);
+
     // 単体画像データ読み込み・リソース生成ヘルパー関数
-    DirectX::ScratchImage LoadTextureFile(const std::string& filePath);
+    bool LoadTextureFile(const std::string& filePath, DirectX::ScratchImage& outImages);
     Microsoft::WRL::ComPtr<ID3D12Resource> CreateTextureResource(
         ID3D12Device* device, const DirectX::TexMetadata& metadata);
     void UploadTextureData(

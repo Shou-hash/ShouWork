@@ -58,14 +58,14 @@ PixelShaderOutput main(VertexShaderOutput input)
     // モード0: 従来どおりテクスチャ(circle.png)の2値抜き描画
     if (input.mode < 0.5f)
     {
-        if (textureColor.a <= 0.5f)
+        if (textureColor.a <= 0.01f)
         {
             discard;
         }
         output.color = gMaterial.color * textureColor * input.color;
         return output;
     }
-
+    
     // モード1~5: white1x1.png をベースにUVからリアルな形状・質感を生成
     float2 uv = input.texcoord * 2.0f - 1.0f; // -1 ~ 1
     float shapeAlpha = 1.0f;
