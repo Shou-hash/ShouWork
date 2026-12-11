@@ -24,9 +24,10 @@ public:
 	void InitializeSphere(ID3D12Device* device);
 
 	// ImGuiを描画
-	void DrawImGui();
+	void OnDrawFileMenu() override;
+	void OnDrawWindowMenu() override;
+	void OnDrawEditorPanels() override;
 	void DrawToolbarPanel();
-	void DrawSceneViewportPanel();
 	void DrawHierarchyPanel();
 	void DrawInspectorPanel();
 
@@ -177,17 +178,8 @@ private:
 	int selectedModelIndex_ = -1;
 	int selectedMeshIndex_ = 0;
 
-	// Unity風 Scene ビューポート状態＆エディタ表示設定
-	bool showDemoWindow_ = false;
-	bool resetDockLayout_ = false;
-	EditorLayoutPreset layoutPreset_ = EditorLayoutPreset::UnityDefault;
-	bool isSceneHovered_ = false;
-	float sceneImageMin_[2] = { 0.0f, 0.0f };
-	float sceneImageSize_[2] = { 1280.0f, 720.0f };
-
 	// 各エディタパネルの表示状態（Windowメニューから開閉可能）
 	bool showToolbar_ = true;
-	bool showScene_ = true;
 	bool showHierarchy_ = true;
 	bool showInspector_ = true;
 	bool showContentBrowser_ = true;

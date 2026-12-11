@@ -311,8 +311,6 @@ void GameScene::Update() {
 		transform.translate.y += lStick.y * 0.1f;
 	}
 
-	DrawImGui();
-
 	spriteUVScale.x = textureCutSize.x / textureSize.x;
 	spriteUVScale.y = textureCutSize.y / textureSize.y;
 	spriteUVTranslate.x = textureLeftTop.x / textureSize.x;
@@ -333,10 +331,10 @@ void GameScene::Update() {
 		bool mouseDown = input_->PushMouseLeft();
 		bool spaceDown = !blockGameKeyboard && input_->PushKey(DIK_SPACE);
 #ifdef USE_IMGUI
-		if (isSceneHovered_ && sceneImageSize_[0] > 1.0f && sceneImageSize_[1] > 1.0f) {
+		if (sceneViewport_.isHovered && sceneViewport_.imageSize[0] > 1.0f && sceneViewport_.imageSize[1] > 1.0f) {
 			ImVec2 imguiMouse = ImGui::GetMousePos();
-			float u = (imguiMouse.x - sceneImageMin_[0]) / sceneImageSize_[0];
-			float v = (imguiMouse.y - sceneImageMin_[1]) / sceneImageSize_[1];
+			float u = (imguiMouse.x - sceneViewport_.imageMin[0]) / sceneViewport_.imageSize[0];
+			float v = (imguiMouse.y - sceneViewport_.imageMin[1]) / sceneViewport_.imageSize[1];
 			if (u >= 0.0f && u <= 1.0f && v >= 0.0f && v <= 1.0f) {
 				mx = u * static_cast<float>(WinApp::kWindowWidth);
 				my = v * static_cast<float>(WinApp::kWindowHeight);
@@ -528,140 +526,66 @@ void GameScene::Update() {
 	}
 }
 
-void GameScene::DrawImGui() {
+void GameScene::OnDrawFileMenu() {
 #ifdef USE_IMGUI
-	ImGuiManager::BeginEditorDockSpace(
-		[this]() {
-			if (ImGui::BeginMenu("File")) {
-				if (ImGui::MenuItem("Save Scene", "S")) { SaveGameData(); }
-				if (ImGui::MenuItem("Load Scene", "L")) { LoadGameData(); }
-				ImGui::EndMenu();
-			}
-			if (ImGui::BeginMenu("Window")) {
-				ImGui::MenuItem("Toolbar", nullptr, &showToolbar_);
-				ImGui::MenuItem("Scene", nullptr, &showScene_);
-				ImGui::MenuItem("Hierarchy", nullptr, &showHierarchy_);
-				ImGui::MenuItem("Inspector", nullptr, &showInspector_);
-				ImGui::MenuItem("Content Browser", nullptr, &showContentBrowser_);
-				ImGui::EndMenu();
-			}
-			if (ImGui::BeginMenu("Layout")) {
-				if (ImGui::MenuItem("Unity Default")) {
-					layoutPreset_ = EditorLayoutPreset::UnityDefault;
-					resetDockLayout_ = true;
-				}
-				if (ImGui::MenuItem("Wide Editor")) {
-					layoutPreset_ = EditorLayoutPreset::WideEditor;
-					resetDockLayout_ = true;
-				}
-				if (ImGui::MenuItem("Focus Scene")) {
-					layoutPreset_ = EditorLayoutPreset::FocusScene;
-					resetDockLayout_ = true;
-				}
-				ImGui::Separator();
-				if (ImGui::MenuItem("Save Layout")) {
-					ImGuiManager::SaveLayoutToDisk();
-				}
-				ImGui::EndMenu();
-			}
-			if (ImGui::BeginMenu("Tools")) {
-				ImGui::MenuItem("ImGui Demo Window", nullptr, &showDemoWindow_);
-				ImGui::EndMenu();
-			}
-		},
-		resetDockLayout_,
-		layoutPreset_
-	);
-	resetDockLayout_ = false;
+	if (ImGui::MenuItem("Save Scene", "S")) { SaveGameData(); }
+	if (ImGui::MenuItem("Load Scene", "L")) { LoadGameData(); }
+#endif
+}
 
+void GameScene::OnDrawWindowMenu() {
+#ifdef USE_IMGUI
+	ImGui::MenuItem("Toolbar", nullptr, &showToolbar_);
+	ImGui::MenuItem("Hierarchy", nullptr, &showHierarchy_);
+	ImGui::MenuItem("Inspector", nullptr, &showInspector_);
+	ImGui::MenuItem("Content Browser", nullptr, &showContentBrowser_);
+#endif
+}
+
+void GameScene::OnDrawEditorPanels() {
+#ifdef USE_IMGUI
 	DrawToolbarPanel();
-	DrawSceneViewportPanel();
 	DrawHierarchyPanel();
 	DrawInspectorPanel();
 	contentBrowser_.Draw(&showContentBrowser_);
-
-	if (showDemoWindow_) {
-		ImGui::ShowDemoWindow(&showDemoWindow_);
-	}
 #endif
 }
 
 void GameScene::DrawToolbarPanel() {
 #ifdef USE_IMGUI
-	ImGui::Begin("Toolbar");
+	if (!showToolbar_) { return; }
+	if (ImGui::Begin("Toolbar", &showToolbar_)) {
 
-	if (ImGui::Button("Save", ImVec2(64, 24))) {
-		SaveGameData();
-	}
-	ImGui::SameLine();
-	if (ImGui::Button("Load", ImVec2(64, 24))) {
-		LoadGameData();
-	}
-	ImGui::SameLine();
-	ImGui::Checkbox("Debug Camera (Tab)", &isDebugCamera);
-	ImGui::SameLine();
-
-	ImGui::SetNextItemWidth(200.0f);
-	const char* sceneModeNames[] = {
-		"0: Default (Models)",
-		"1: Desert",
-		"2: Spring Petals",
-		"3: Night Storm",
-		"4: Snowscape",
-		"5: Cyberpunk"
-	};
-	ImGui::Combo("Scene Mode (1-6)", &sceneMode_, sceneModeNames, IM_ARRAYSIZE(sceneModeNames));
-
-	ImGui::SameLine();
-	ImGui::Checkbox("ImGui Demo (All Features)", &showDemoWindow_);
-
-	ImGui::SameLine();
-	if (ImGui::Button("Reset Layout")) {
-		resetDockLayout_ = true;
-	}
-
-	ImGui::End();
-#endif
-}
-
-void GameScene::DrawSceneViewportPanel() {
-#ifdef USE_IMGUI
-	ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
-	ImGui::Begin("Scene", nullptr,
-		ImGuiWindowFlags_NoScrollbar |
-		ImGuiWindowFlags_NoScrollWithMouse |
-		ImGuiWindowFlags_NoNavInputs);
-	ImGui::PopStyleVar();
-
-	isSceneHovered_ = ImGui::IsWindowHovered();
-
-	ImVec2 avail = ImGui::GetContentRegionAvail();
-	if (avail.x > 1.0f && avail.y > 1.0f && ctx_.dxCommon) {
-		const float targetAspect = static_cast<float>(WinApp::kWindowWidth) / static_cast<float>(WinApp::kWindowHeight);
-		float drawW = avail.x;
-		float drawH = drawW / targetAspect;
-		if (drawH > avail.y) {
-			drawH = avail.y;
-			drawW = drawH * targetAspect;
+		if (ImGui::Button("Save", ImVec2(64, 24))) {
+			SaveGameData();
 		}
+		ImGui::SameLine();
+		if (ImGui::Button("Load", ImVec2(64, 24))) {
+			LoadGameData();
+		}
+		ImGui::SameLine();
+		ImGui::Checkbox("Debug Camera (Tab)", &isDebugCamera);
+		ImGui::SameLine();
 
-		// パネル中央に配置（レターボックス）
-		float offsetX = (avail.x - drawW) * 0.5f;
-		float offsetY = (avail.y - drawH) * 0.5f;
-		ImVec2 cursor = ImGui::GetCursorPos();
-		ImGui::SetCursorPos(ImVec2(cursor.x + offsetX, cursor.y + offsetY));
+		ImGui::SetNextItemWidth(200.0f);
+		const char* sceneModeNames[] = {
+			"0: Default (Models)",
+			"1: Desert",
+			"2: Spring Petals",
+			"3: Night Storm",
+			"4: Snowscape",
+			"5: Cyberpunk"
+		};
+		ImGui::Combo("Scene Mode (1-6)", &sceneMode_, sceneModeNames, IM_ARRAYSIZE(sceneModeNames));
 
-		// スクリーン座標を保存（マウスレイキャスト変換用）
-		ImVec2 screenPos = ImGui::GetCursorScreenPos();
-		sceneImageMin_[0] = screenPos.x;
-		sceneImageMin_[1] = screenPos.y;
-		sceneImageSize_[0] = drawW;
-		sceneImageSize_[1] = drawH;
+		ImGui::SameLine();
+		ImGui::Checkbox("ImGui Demo (All Features)", &showDemoWindow_);
 
-		D3D12_GPU_DESCRIPTOR_HANDLE sceneHandle = ctx_.dxCommon->GetSceneSrvHandle();
-		ImGui::Image(static_cast<ImTextureID>(sceneHandle.ptr), ImVec2(drawW, drawH));
+		ImGui::SameLine();
+		if (ImGui::Button("Reset Layout")) {
+			resetDockLayout_ = true;
+		}
 	}
-
 	ImGui::End();
 #endif
 }

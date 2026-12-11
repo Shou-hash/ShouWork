@@ -215,6 +215,9 @@
     <ClInclude Include="Engine\2d\ContentBrowserPanel.h">
       <Filter>ヘッダー ファイル</Filter>
     </ClInclude>
+    <ClInclude Include="Engine\base\BaseTransition.h">
+      <Filter>ヘッダー ファイル</Filter>
+    </ClInclude>
   </ItemGroup>
   <ItemGroup>
     <FxCompile Include="Engine\shaders\Object3D.PS.hlsl">

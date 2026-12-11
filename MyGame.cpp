@@ -7,12 +7,15 @@ void MyGame::Initialize()
 	// 基底クラスの初期化処理
 	Framework::Initialize();
 
-	// シーン工場を生成し、マネージャにセット
+	// シーン工場・コンテキスト・ロード演出をマネージャにセット
 	sceneFactory_ = std::make_unique<SceneFactory>(sceneContext_);
-	SceneManager::GetInstance()->SetSceneFactory(sceneFactory_.get());
+	auto* sceneManager = SceneManager::GetInstance();
+	sceneManager->SetSceneContext(sceneContext_);
+	sceneManager->SetSceneFactory(sceneFactory_.get());
+	sceneManager->SetTransition(std::make_unique<DefaultFadeTransition>());
 
-	// 最初のシーンをシーン名で指定(初期化はマネージャ内で呼ばれる)
-	SceneManager::GetInstance()->ChangeScene("TITLE");
+	// 起動直後は演出なしで即タイトル表示（以降は ChangeScene() で自動ロード演出）
+	sceneManager->ChangeSceneImmediate("TITLE");
 }
 
 void MyGame::Draw()

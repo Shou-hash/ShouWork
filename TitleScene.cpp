@@ -1,6 +1,7 @@
 #include "TitleScene.h"
 #include "Engine/Base/SceneManager.h"
 #include "Engine/2d/ImGuiManager.h"
+#include <cstring>
 
 // タイトル画像(差し替える場合はここを変更)
 static const char* kTitleTexturePath = "Resources/monsterBall.png";
@@ -11,6 +12,7 @@ void TitleScene::Initialize()
 
 	input_ = std::make_unique<Input>();
 	input_->Initialize(ctx_.winApp->GetHInstance(), ctx_.winApp->GetHwnd());
+	input_->Update(); // シーン遷移直後の誤トリガー防止
 
 	// タイトル画像の読み込み
 	textureHandle_ = TextureManager::GetInstance()->LoadTextureAndCreateSRV(kTitleTexturePath);
@@ -41,10 +43,10 @@ void TitleScene::Initialize()
 	lightData_->direction = { 0.0f, -1.0f, 0.0f };
 	lightData_->intensity = 1.0f;
 
-	// 画面中央に表示する2D用WVP(位置・大きさは見た目に合わせて調整)
+	// 画面中央に表示する2D用WVP
 	wvpResource_ = CreateBufferResource(device, sizeof(TransformationMatrix));
 	wvpResource_->Map(0, nullptr, reinterpret_cast<void**>(&wvpData_));
-	Matrix4x4 world = MakeAffineMatrix({ 320.0f, 180.0f, 1.0f }, { 0.0f, 0.0f, 0.0f }, { 640.0f, 360.0f, 0.0f });
+	Matrix4x4 world = MakeAffineMatrix({ logoSize_[0], logoSize_[1], 1.0f }, { 0.0f, 0.0f, 0.0f }, { logoPosition_[0], logoPosition_[1], 0.0f });
 	Matrix4x4 projection = MakeOrthographicMatrix(0.0f, 1280.0f, 0.0f, 720.0f, 0.0f, 100.0f);
 	wvpData_->WVP = Multiply(world, projection);
 	wvpData_->World = world;
@@ -53,58 +55,75 @@ void TitleScene::Initialize()
 
 void TitleScene::Finalize()
 {
-	// Multi-Viewport含めGPU実行完了を待ってからリソースを解放
-	if (ctx_.dxCommon) {
-		ctx_.dxCommon->WaitForGPU();
-	}
+	WaitForGPU();
 	input_.reset();
+}
+
+void TitleScene::OnDrawWindowMenu()
+{
+#ifdef USE_IMGUI
+	ImGui::MenuItem("Toolbar", nullptr, &showToolbar_);
+	ImGui::MenuItem("Inspector", nullptr, &showInspector_);
+#endif
+}
+
+void TitleScene::OnDrawEditorPanels()
+{
+#ifdef USE_IMGUI
+	// ドッキング・タブ化・外出し対応のツールバー
+	if (showToolbar_) {
+		if (ImGui::Begin("Toolbar", &showToolbar_)) {
+			if (ImGui::Button("Start Game (SPACE)", ImVec2(160.0f, 24.0f))) {
+				SceneManager::GetInstance()->ChangeScene("GAMEPLAY");
+			}
+			ImGui::SameLine();
+			ImGui::Checkbox("ImGui Demo", &showDemoWindow_);
+			ImGui::SameLine();
+			if (ImGui::Button("Reset Layout")) {
+				resetDockLayout_ = true;
+			}
+		}
+		ImGui::End();
+	}
+
+	// ドッキング・タブ化・外出し対応のタイトルインスペクタ
+	if (showInspector_) {
+		if (ImGui::Begin("Inspector", &showInspector_)) {
+			ImGui::Text("Title Scene");
+			ImGui::Separator();
+			ImGui::TextUnformatted("Press SPACE or click Start Game to enter Editor.");
+			if (ImGui::Button("Start Editor", ImVec2(180.0f, 32.0f))) {
+				SceneManager::GetInstance()->ChangeScene("GAMEPLAY");
+			}
+			ImGui::Separator();
+			if (ImGui::CollapsingHeader("Title Logo", ImGuiTreeNodeFlags_DefaultOpen)) {
+				ImGui::DragFloat2("Position (px)", logoPosition_, 1.0f, 0.0f, 1280.0f);
+				ImGui::DragFloat2("Size (px)", logoSize_, 1.0f, 16.0f, 1280.0f);
+				if (materialData_) {
+					ImGui::ColorEdit4("Tint Color", &materialData_->color.x);
+				}
+			}
+		}
+		ImGui::End();
+	}
+#endif
 }
 
 void TitleScene::Update()
 {
 	input_->Update();
 
-	bool startRequested = false;
-
-#ifdef USE_IMGUI
-	// オフスクリーン描画結果（タイトル画面）をメインビューポート全面に表示
-	const ImGuiViewport* mainVp = ImGui::GetMainViewport();
-	const D3D12_GPU_DESCRIPTOR_HANDLE sceneSrv = ctx_.dxCommon->GetSceneSrvHandle();
-	if (sceneSrv.ptr != 0) {
-		ImVec2 pMin = mainVp->Pos;
-		ImVec2 pMax(mainVp->Pos.x + mainVp->Size.x, mainVp->Pos.y + mainVp->Size.y);
-		ImGui::GetBackgroundDrawList(const_cast<ImGuiViewport*>(mainVp))->AddImage(
-			static_cast<ImTextureID>(sceneSrv.ptr),
-			pMin,
-			pMax
-		);
-	}
-
-	// 画面下部中央にシンプルなスタートUIを表示
-	ImGui::SetNextWindowPos(
-		ImVec2(mainVp->Pos.x + mainVp->Size.x * 0.5f, mainVp->Pos.y + mainVp->Size.y * 0.82f),
-		ImGuiCond_Always,
-		ImVec2(0.5f, 0.5f)
+	// Inspectorでの変更を即反映
+	Matrix4x4 world = MakeAffineMatrix(
+		{ logoSize_[0], logoSize_[1], 1.0f },
+		{ 0.0f, 0.0f, 0.0f },
+		{ logoPosition_[0], logoPosition_[1], 0.0f }
 	);
-	ImGuiWindowFlags flags =
-		ImGuiWindowFlags_NoDecoration |
-		ImGuiWindowFlags_AlwaysAutoResize |
-		ImGuiWindowFlags_NoSavedSettings |
-		ImGuiWindowFlags_NoFocusOnAppearing |
-		ImGuiWindowFlags_NoNav |
-		ImGuiWindowFlags_NoMove;
+	Matrix4x4 projection = MakeOrthographicMatrix(0.0f, 1280.0f, 0.0f, 720.0f, 0.0f, 100.0f);
+	wvpData_->WVP = Multiply(world, projection);
+	wvpData_->World = world;
 
-	ImGui::SetNextWindowBgAlpha(0.65f);
-	if (ImGui::Begin("##TitleOverlay", nullptr, flags)) {
-		ImGui::TextUnformatted("Press SPACE to start");
-		if (ImGui::Button("Start Editor", ImVec2(180.0f, 32.0f))) {
-			startRequested = true;
-		}
-	}
-	ImGui::End();
-#endif
-
-	if (startRequested || input_->TriggerKey(DIK_SPACE)) {
+	if (!IsGameKeyboardBlocked() && input_->TriggerKey(DIK_SPACE)) {
 		SceneManager::GetInstance()->ChangeScene("GAMEPLAY");
 	}
 }

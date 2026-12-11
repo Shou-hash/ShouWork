@@ -200,6 +200,7 @@ copy "$(WindowsSdkDir)bin\$(TargetPlatformVersion)\x64\dxil.dll" "$(TargetDir)dx
     <ClInclude Include="Engine\audio\Sound.h" />
     <ClInclude Include="Engine\base\AbstractSceneFactory.h" />
     <ClInclude Include="Engine\base\BaseScene.h" />
+    <ClInclude Include="Engine\base\BaseTransition.h" />
     <ClInclude Include="Engine\base\BlendManager.h" />
     <ClInclude Include="Engine\base\Common.h" />
     <ClInclude Include="Engine\base\ConvertString.h" />
