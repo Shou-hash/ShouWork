@@ -1,8 +1,11 @@
+#define NOMINMAX
 #include "Engine/3d/LightManger.h"
 #include "Engine/3d/ModelLoader.h"
 #include "Engine/2d/ImGuiManager.h"
+#include <algorithm>
 #include <cassert>
 #include <cmath>
+#include <numbers>
 
 LightManger* LightManger::GetInstance() {
 	static LightManger instance;
@@ -41,6 +44,21 @@ void LightManger::Initialize(ID3D12Device* device) {
 		pointLightData_->padding[0] = 0.0f;
 		pointLightData_->padding[1] = 0.0f;
 	}
+
+	// 4. スポットライト用定数バッファの生成 (register(b4))
+	spotLightResource_ = CreateBufferResource(device, sizeof(SpotLight));
+	spotLightResource_->Map(0, nullptr, reinterpret_cast<void**>(&spotLightData_));
+	if (spotLightData_) {
+		spotLightData_->color = { 1.0f, 1.0f, 1.0f, 1.0f };
+		spotLightData_->position = { 2.0f, 1.25f, 0.0f };
+		spotLightData_->intensity = 4.0f;
+		SetSpotLightDirection({ -1.0f, -1.0f, 0.0f });
+		spotLightData_->distance = 7.0f;
+		spotLightData_->decay = 2.0f;
+		spotLightData_->cosAngle = std::cos(std::numbers::pi_v<float> / 3.0f);        // 60度
+		spotLightData_->cosFalloffStart = std::cos(std::numbers::pi_v<float> / 4.0f); // 45度
+		spotLightData_->padding[0] = 0.0f;
+	}
 }
 
 void LightManger::Finalize() {
@@ -59,8 +77,14 @@ void LightManger::Finalize() {
 		pointLightData_ = nullptr;
 		pointLightResource_.Reset();
 	}
+	if (spotLightResource_) {
+		spotLightResource_->Unmap(0, nullptr);
+		spotLightData_ = nullptr;
+		spotLightResource_.Reset();
+	}
 	externalLightResource_ = nullptr;
 	externalPointLightResource_ = nullptr;
+	externalSpotLightResource_ = nullptr;
 }
 
 void LightManger::Bind(ID3D12GraphicsCommandList* commandList) {
@@ -85,6 +109,14 @@ void LightManger::Bind(ID3D12GraphicsCommandList* commandList) {
 	}
 	else if (pointLightResource_) {
 		commandList->SetGraphicsRootConstantBufferView(5, pointLightResource_->GetGPUVirtualAddress());
+	}
+
+	// RootParameter[6]: スポットライト (b4)
+	if (externalSpotLightResource_) {
+		commandList->SetGraphicsRootConstantBufferView(6, externalSpotLightResource_->GetGPUVirtualAddress());
+	}
+	else if (spotLightResource_) {
+		commandList->SetGraphicsRootConstantBufferView(6, spotLightResource_->GetGPUVirtualAddress());
 	}
 }
 
@@ -142,6 +174,68 @@ void LightManger::SetPointLightDecay(float decay) {
 	}
 }
 
+void LightManger::SetSpotLightColor(const Vector4& color) {
+	if (spotLightData_) {
+		spotLightData_->color = color;
+	}
+}
+
+void LightManger::SetSpotLightPosition(const Vector3& position) {
+	if (spotLightData_) {
+		spotLightData_->position = position;
+	}
+}
+
+void LightManger::SetSpotLightIntensity(float intensity) {
+	if (spotLightData_) {
+		spotLightData_->intensity = std::max(intensity, 0.0f);
+	}
+}
+
+void LightManger::SetSpotLightDirection(const Vector3& direction) {
+	if (spotLightData_) {
+		float len = std::sqrt(direction.x * direction.x + direction.y * direction.y + direction.z * direction.z);
+		if (len > 1e-5f) {
+			spotLightData_->direction = { direction.x / len, direction.y / len, direction.z / len };
+		}
+		else {
+			spotLightData_->direction = { 0.0f, -1.0f, 0.0f };
+		}
+	}
+}
+
+void LightManger::SetSpotLightDistance(float distance) {
+	if (spotLightData_) {
+		spotLightData_->distance = std::max(distance, 0.01f);
+	}
+}
+
+void LightManger::SetSpotLightDecay(float decay) {
+	if (spotLightData_) {
+		spotLightData_->decay = std::max(decay, 0.01f);
+	}
+}
+
+void LightManger::SetSpotLightCosAngle(float cosAngle) {
+	if (spotLightData_) {
+		spotLightData_->cosAngle = std::clamp(cosAngle, -1.0f, 1.0f - 1e-4f);
+		// 0除算防止: 常に cosFalloffStart > cosAngle を保つ
+		if (spotLightData_->cosFalloffStart <= spotLightData_->cosAngle + 1e-4f) {
+			spotLightData_->cosFalloffStart = std::min(spotLightData_->cosAngle + 1e-4f, 1.0f);
+		}
+	}
+}
+
+void LightManger::SetSpotLightCosFalloffStart(float cosFalloffStart) {
+	if (spotLightData_) {
+		spotLightData_->cosFalloffStart = std::clamp(cosFalloffStart, -1.0f + 1e-4f, 1.0f);
+		// 0除算防止: 常に cosFalloffStart > cosAngle を保つ
+		if (spotLightData_->cosAngle >= spotLightData_->cosFalloffStart - 1e-4f) {
+			spotLightData_->cosAngle = std::max(spotLightData_->cosFalloffStart - 1e-4f, -1.0f);
+		}
+	}
+}
+
 void LightManger::SetCameraPosition(const Vector3& worldPosition) {
 	if (cameraData_) {
 		cameraData_->worldPosition = worldPosition;
@@ -170,6 +264,48 @@ void LightManger::DrawPointLightImGui() {
 #endif
 }
 
+void LightManger::DrawSpotLightImGui() {
+#ifdef USE_IMGUI
+	if (spotLightData_) {
+		constexpr float kRadToDeg = 180.0f / std::numbers::pi_v<float>;
+		constexpr float kDegToRad = std::numbers::pi_v<float> / 180.0f;
+
+		ImGui::ColorEdit4("SpotLight Color", &spotLightData_->color.x);
+		ImGui::DragFloat3("SpotLight Position", &spotLightData_->position.x, 0.05f, -50.0f, 50.0f);
+		ImGui::DragFloat("SpotLight Intensity", &spotLightData_->intensity, 0.01f, 0.0f, 20.0f);
+		if (ImGui::DragFloat3("SpotLight Direction", &spotLightData_->direction.x, 0.01f, -1.0f, 1.0f)) {
+			SetSpotLightDirection(spotLightData_->direction);
+		}
+		ImGui::DragFloat("SpotLight Distance", &spotLightData_->distance, 0.1f, 0.1f, 100.0f);
+		ImGui::DragFloat("SpotLight Decay", &spotLightData_->decay, 0.05f, 0.01f, 10.0f);
+
+		float angleDeg = std::acos(std::clamp(spotLightData_->cosAngle, -1.0f, 1.0f)) * kRadToDeg;
+		float falloffStartDeg = std::acos(std::clamp(spotLightData_->cosFalloffStart, -1.0f, 1.0f)) * kRadToDeg;
+
+		bool angleChanged = ImGui::SliderFloat("SpotLight Angle (deg)", &angleDeg, 1.0f, 179.0f);
+		bool falloffChanged = ImGui::SliderFloat("SpotLight FalloffStart (deg)", &falloffStartDeg, 0.0f, 178.0f);
+		if (angleChanged || falloffChanged) {
+			// 0除算防止のため、最低1度の差（cosFalloffStart > cosAngle）を維持
+			if (falloffStartDeg >= angleDeg - 1.0f) {
+				if (falloffChanged) {
+					angleDeg = std::min(falloffStartDeg + 1.0f, 179.0f);
+					falloffStartDeg = std::min(falloffStartDeg, angleDeg - 1.0f);
+				}
+				else {
+					falloffStartDeg = std::max(angleDeg - 1.0f, 0.0f);
+					angleDeg = std::max(angleDeg, falloffStartDeg + 1.0f);
+				}
+			}
+			spotLightData_->cosAngle = std::cos(angleDeg * kDegToRad);
+			spotLightData_->cosFalloffStart = std::cos(falloffStartDeg * kDegToRad);
+		}
+
+		ImGui::TextDisabled("cosAngle: %.4f / cosFalloffStart: %.4f",
+			spotLightData_->cosAngle, spotLightData_->cosFalloffStart);
+	}
+#endif
+}
+
 void LightManger::DrawImGui(Model* targetModel) {
 #ifdef USE_IMGUI
 	if (ImGui::CollapsingHeader("Lighting & Phong Settings", ImGuiTreeNodeFlags_DefaultOpen)) {
@@ -185,6 +321,10 @@ void LightManger::DrawImGui(Model* targetModel) {
 		// ポイントライトパラメータの編集
 		ImGui::Separator();
 		DrawPointLightImGui();
+
+		// スポットライトパラメータの編集
+		ImGui::Separator();
+		DrawSpotLightImGui();
 		ImGui::Separator();
 
 		// カメラ座標の確認表示

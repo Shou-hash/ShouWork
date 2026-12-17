@@ -93,6 +93,8 @@ void GameScene::InitializeResources(ID3D12Device* device, ID3D12GraphicsCommandL
 	modelEntries.push_back(Model::CreateFromOBJ("suzanne", true));
 	playerModel_ = Model::CreateFromOBJ("player", true);
 	modelEntries.push_back(playerModel_);
+	worldModel_ = Model::CreateFromOBJ("world", true); // 追加 ("Resources/world/world.obj" を読み込み)
+	modelEntries.push_back(worldModel_);               // モード0の一覧・Hierarchyにも出す場合
 	modelEntries.push_back(Model::CreateFromOBJ("enemy", true));
 	modelEntries.push_back(Model::CreateFromOBJ("teapot", true));
 	modelEntries.push_back(Model::CreateFromOBJ("multiMaterial", true));
@@ -278,8 +280,8 @@ void GameScene::Update() {
 #endif
 
 	if (!blockGameKeyboard) {
-		// 演出モード切替(1~6キー)
-		for (int i = 0; i < 6; ++i) {
+		// 演出モード切替(1~7キー)
+		for (int i = 0; i < 7; ++i) {
 			if (input_->TriggerKey(static_cast<uint8_t>(DIK_1 + i))) {
 				sceneMode_ = i;
 			}
@@ -316,9 +318,9 @@ void GameScene::Update() {
 	spriteUVTranslate.x = textureLeftTop.x / textureSize.x;
 	spriteUVTranslate.y = textureLeftTop.y / textureSize.y;
 	spriteMaterialData->uvTransform = MakeUVTransformMatrix(spriteUVScale, spriteUVRotate, spriteUVTranslate);
-
+	
 	if (particle_) {
-		particle_->SetMode(sceneMode_);
+		particle_->SetMode(sceneMode_ == 6 ? 0 : sceneMode_);
 
 		// シーン上の球体(Sphere)と3Dパーティクルの当たり判定を同期
 		if (showSphere) {
@@ -574,9 +576,10 @@ void GameScene::DrawToolbarPanel() {
 			"2: Spring Petals",
 			"3: Night Storm",
 			"4: Snowscape",
-			"5: Cyberpunk"
+			"5: Cyberpunk",
+			"6: World"
 		};
-		ImGui::Combo("Scene Mode (1-6)", &sceneMode_, sceneModeNames, IM_ARRAYSIZE(sceneModeNames));
+		ImGui::Combo("Scene Mode (1-7)", &sceneMode_, sceneModeNames, IM_ARRAYSIZE(sceneModeNames));
 
 		ImGui::SameLine();
 		ImGui::Checkbox("ImGui Demo (All Features)", &showDemoWindow_);
@@ -600,7 +603,7 @@ void GameScene::DrawHierarchyPanel() {
 	}
 	if (ImGui::BeginPopup("AddModelPopup")) {
 		static const char* presetModels[] = {
-			"suzanne", "player", "enemy", "teapot", "multiMaterial", "bunny", "multiMesh", "fence", "plane"
+			"suzanne", "player", "enemy", "teapot", "multiMaterial", "bunny", "multiMesh", "fence", "plane", "world"
 		};
 		for (const char* name : presetModels) {
 			if (ImGui::MenuItem(name)) {
@@ -645,6 +648,9 @@ void GameScene::DrawHierarchyPanel() {
 					if (modelEntries[i] == playerModel_) {
 						playerModel_.reset();
 					}
+					if (modelEntries[i] == worldModel_) {
+						worldModel_.reset();
+					}
 					modelEntries.erase(modelEntries.begin() + i);
 					if (selectedModelIndex_ == i) {
 						selectedTarget_ = InspectorTarget::None;
@@ -679,6 +685,9 @@ void GameScene::DrawHierarchyPanel() {
 		}
 		if (ImGui::Selectable("Point Light", selectedTarget_ == InspectorTarget::PointLight)) {
 			selectedTarget_ = InspectorTarget::PointLight;
+		}
+		if (ImGui::Selectable("Spot Light", selectedTarget_ == InspectorTarget::SpotLight)) {
+			selectedTarget_ = InspectorTarget::SpotLight;
 		}
 		if (ImGui::Selectable("Particle System", selectedTarget_ == InspectorTarget::Particle)) {
 			selectedTarget_ = InspectorTarget::Particle;
@@ -786,9 +795,10 @@ void GameScene::DrawInspectorPanel() {
 				if (inst.materialData && ImGui::CollapsingHeader("Material & Lighting", ImGuiTreeNodeFlags_DefaultOpen)) {
 					ImGui::ColorEdit4("Color", &inst.materialData->color.x);
 					int lighting = inst.materialData->enableLighting;
-					if (ImGui::Combo("Lighting Mode", &lighting, lightingTypes3, IM_ARRAYSIZE(lightingTypes3))) {
+					if (ImGui::Combo("Lighting Mode", &lighting, lightingTypes5, IM_ARRAYSIZE(lightingTypes5))) {
 						inst.materialData->enableLighting = lighting;
 					}
+					ImGui::DragFloat("Shininess", &inst.materialData->shininess, 0.5f, 1.0f, 256.0f);
 				}
 				if (ImGui::CollapsingHeader("UV Transform")) {
 					ImGui::DragFloat2("UV Scale", inst.uiUVScale, 0.05f, 0.1f, 10.0f);
@@ -826,9 +836,10 @@ void GameScene::DrawInspectorPanel() {
 			if (ImGui::CollapsingHeader("Material & Lighting", ImGuiTreeNodeFlags_DefaultOpen)) {
 				ImGui::ColorEdit4("Color", &materialData->color.x);
 				int lightingType = materialData->enableLighting;
-				if (ImGui::Combo("Lighting Mode", &lightingType, lightingTypes3, IM_ARRAYSIZE(lightingTypes3))) {
+				if (ImGui::Combo("Lighting Mode", &lightingType, lightingTypes5, IM_ARRAYSIZE(lightingTypes5))) {
 					materialData->enableLighting = lightingType;
 				}
+				ImGui::DragFloat("Shininess", &materialData->shininess, 0.5f, 1.0f, 256.0f);
 			}
 			if (ImGui::CollapsingHeader("Transform & UV", ImGuiTreeNodeFlags_DefaultOpen)) {
 				ImGui::DragFloat3("Rotate", sphereRotate, 1.0f, 0.0f, 360.0f);
@@ -919,6 +930,10 @@ void GameScene::DrawInspectorPanel() {
 	case InspectorTarget::PointLight:
 		LightManger::GetInstance()->DrawPointLightImGui();
 		break;
+	
+	case InspectorTarget::SpotLight:
+		LightManger::GetInstance()->DrawSpotLightImGui();
+		break;
 
 	case InspectorTarget::Particle:
 		ImGui::Checkbox("Show Particle", &showParticles);
@@ -948,8 +963,18 @@ void GameScene::Draw() {
 		particle_->Update(commandList, viewMatrix, projectionMatrix);
 	}
 
-	// モード1~5: モデルは背景とパーティクルの専用演出（砂漠モードは背景を描画しない）
+	// モード1~6: 専用演出モード
 	if (sceneMode_ != 0) {
+		// Worldモード(6)の描画
+		if (sceneMode_ == 6) {
+			if (worldModel_) {
+				Model::PreDraw();
+				worldModel_->Draw();
+				Model::PostDraw();
+			}
+			return;
+		}
+
 		if (sceneMode_ != 1) {
 			DrawBackground(commandList);
 		}

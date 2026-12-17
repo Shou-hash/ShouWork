@@ -49,6 +49,7 @@ private:
 		Sprite,
 		DirectionalLight,
 		PointLight,
+		SpotLight,
 		Particle,
 		Sound
 	};
@@ -141,6 +142,7 @@ private:
 	D3D12_GPU_DESCRIPTOR_HANDLE textureSrvHandleCircle{};
 	std::vector<std::shared_ptr<Model>> modelEntries;
 	std::shared_ptr<Model> playerModel_;
+	std::shared_ptr<Model> worldModel_; // 追加
 	std::shared_ptr<Model> planeModel;
 
 	// 砂漠モードでのplayerモデル当たり判定設定
@@ -151,7 +153,7 @@ private:
 	Matrix4x4 viewMatrix{};
 	Matrix4x4 projectionMatrix{};
 
-	// 演出モード (0:従来 / 1:砂漠 / 2:花びら / 3:嵐の夜 / 4:雪景色 / 5:サイバーパンク) ※1~6キーでも切替
+	// 演出モード (0:従来 / 1:砂漠 / 2:花びら / 3:嵐の夜 / 4:雪景色 / 5:サイバーパンク / 6:World) ※1~7キーでも切替
 	int sceneMode_ = 0;
 	D3D12_GPU_DESCRIPTOR_HANDLE whiteTextureHandle{};
 	Microsoft::WRL::ComPtr<ID3D12Resource> whiteTextureResource_;

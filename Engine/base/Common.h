@@ -114,6 +114,19 @@ struct PointLight
 	float padding[2];
 };
 
+struct SpotLight
+{
+	Vector4 color;          //!< ライトの色 (offset 0)
+	Vector3 position;       //!< ライトの位置 (offset 16)
+	float intensity;        //!< 輝度 (offset 28)
+	Vector3 direction;      //!< スポットライトの方向 (offset 32)
+	float distance;         //!< ライトの届く最大距離 (offset 44)
+	float decay;            //!< 減衰率 (offset 48)
+	float cosAngle;         //!< スポットライトの余弦（外角） (offset 52)
+	float cosFalloffStart;  //!< Falloff開始角度の余弦（内角） (offset 56)
+	float padding[1];       //!< 16バイト境界パディング (offset 60 / 計64バイト)
+};
+
 struct MaterialData {
 	std::string textureFilePath;
 };
