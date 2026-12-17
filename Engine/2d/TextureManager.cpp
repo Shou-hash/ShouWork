@@ -6,6 +6,7 @@
 #include <cassert>
 #include <cctype>
 #include <filesystem>
+#include <cstring>
 
 TextureManager* TextureManager::GetInstance() {
     static TextureManager instance;
@@ -76,6 +77,104 @@ D3D12_GPU_DESCRIPTOR_HANDLE TextureManager::LoadTextureAndCreateSRV(const std::s
         return D3D12_GPU_DESCRIPTOR_HANDLE{ 0 };
     }
     return it->second.srvHandleGPU;
+}
+
+D3D12_GPU_DESCRIPTOR_HANDLE TextureManager::LoadTextureFromMemoryAndCreateSRV(
+    const std::string& cacheKey,
+    const uint8_t* data,
+    size_t dataSize,
+    uint32_t uncompressedWidth,
+    uint32_t uncompressedHeight,
+    const std::string& formatHint)
+{
+    if (cacheKey.empty() || !data || dataSize == 0) {
+        return D3D12_GPU_DESCRIPTOR_HANDLE{ 0 };
+    }
+
+    auto it = textureDatas_.find(cacheKey);
+    if (it != textureDatas_.end()) {
+        return it->second.srvHandleGPU;
+    }
+
+    assert(directXCommon_ && srvManager_ && "TextureManager::Initialize が呼び出されていません。");
+
+    DirectX::ScratchImage image{};
+    HRESULT hr = E_FAIL;
+
+    if (uncompressedWidth > 0 && uncompressedHeight > 0) {
+        // 非圧縮 RGBA8 データ
+        hr = image.Initialize2D(DXGI_FORMAT_R8G8B8A8_UNORM, uncompressedWidth, uncompressedHeight, 1, 1);
+        if (SUCCEEDED(hr)) {
+            const DirectX::Image* img = image.GetImage(0, 0, 0);
+            const size_t srcRowBytes = static_cast<size_t>(uncompressedWidth) * 4;
+            if (img && dataSize >= srcRowBytes * uncompressedHeight) {
+                for (uint32_t y = 0; y < uncompressedHeight; ++y) {
+                    std::memcpy(img->pixels + static_cast<size_t>(y) * img->rowPitch, data + static_cast<size_t>(y) * srcRowBytes, srcRowBytes);
+                }
+            }
+            else {
+                hr = E_FAIL;
+            }
+        }
+    }
+    else {
+        // 圧縮画像バイナリ (PNG / JPG / DDS / TGA 等)
+        std::string hint = formatHint;
+        std::transform(hint.begin(), hint.end(), hint.begin(), [](unsigned char c) {
+            return static_cast<char>(std::tolower(c));
+            });
+
+        if (hint == "dds" || hint == ".dds") {
+            hr = DirectX::LoadFromDDSMemory(data, dataSize, DirectX::DDS_FLAGS_NONE, nullptr, image);
+        }
+        else if (hint == "tga" || hint == ".tga") {
+            hr = DirectX::LoadFromTGAMemory(data, dataSize, nullptr, image);
+        }
+        else {
+            hr = DirectX::LoadFromWICMemory(data, dataSize, DirectX::WIC_FLAGS_NONE, nullptr, image);
+        }
+    }
+
+    if (FAILED(hr)) {
+        return D3D12_GPU_DESCRIPTOR_HANDLE{ 0 };
+    }
+
+    // ミップマップ生成
+    DirectX::ScratchImage mipImages{};
+    const DirectX::TexMetadata& srcMeta = image.GetMetadata();
+    if (srcMeta.mipLevels > 1 || DirectX::IsCompressed(srcMeta.format) || (srcMeta.width <= 1 && srcMeta.height <= 1)) {
+        mipImages = std::move(image);
+    }
+    else {
+        hr = DirectX::GenerateMipMaps(image.GetImages(), image.GetImageCount(), srcMeta, DirectX::TEX_FILTER_DEFAULT, 0, mipImages);
+        if (FAILED(hr)) {
+            mipImages = std::move(image);
+        }
+    }
+
+    const DirectX::TexMetadata& metadata = mipImages.GetMetadata();
+    Microsoft::WRL::ComPtr<ID3D12Resource> resource = CreateTextureResource(directXCommon_->GetDevice(), metadata);
+    if (!resource) {
+        return D3D12_GPU_DESCRIPTOR_HANDLE{ 0 };
+    }
+
+    UploadTextureData(resource.Get(), mipImages, directXCommon_->GetDevice(), directXCommon_->GetCommandList());
+
+    TextureData& textureData = textureDatas_[cacheKey];
+    textureData.metadata = metadata;
+    textureData.resource = resource;
+    textureData.srvIndex = srvManager_->Allocate();
+    textureData.srvHandleCPU = srvManager_->GetCPUDescriptorHandle(textureData.srvIndex);
+    textureData.srvHandleGPU = srvManager_->GetGPUDescriptorHandle(textureData.srvIndex);
+
+    srvManager_->CreateSRVforTexture2D(
+        textureData.srvIndex,
+        textureData.resource.Get(),
+        metadata.format,
+        static_cast<UINT>(metadata.mipLevels)
+    );
+
+    return textureData.srvHandleGPU;
 }
 
 const DirectX::TexMetadata& TextureManager::GetMetaData(const std::string& filePath) {

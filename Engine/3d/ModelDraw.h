@@ -14,7 +14,7 @@ public:
     static void Initialize(ID3D12GraphicsCommandList* commandList, ID3D12Resource* directionalLightResource);
 
     /// <summary>
-    /// 終了処理（カメラ定数バッファ等の解放）
+    /// 終了処理（カメラ定数バッファ・フォールバック用スキニングバッファ等の解放）
     /// </summary>
     static void Finalize();
 
@@ -58,4 +58,6 @@ private:
     static ID3D12Resource* sDirectionalLightResource_;
     static Microsoft::WRL::ComPtr<ID3D12Resource> sCameraResource_;
     static CameraForGPU* sCameraData_;
+    static Microsoft::WRL::ComPtr<ID3D12Resource> sDefaultSkinningResource_;
+    static SkinningBuffer* sDefaultSkinningData_;
 };

@@ -1,9 +1,10 @@
 #pragma once
 #include "Engine/Base/BaseScene.h"
 #include "Engine/2d/TextureManager.h"
-#include "SrvManager.h"
+#include "Engine/base/SrvManager.h"
 #include "Engine/2d/ContentBrowserPanel.h"
 #include "Engine/2d/ImGuiManager.h"
+#include <chrono>
 
 class WinApp;
 
@@ -185,4 +186,11 @@ private:
 	bool showHierarchy_ = true;
 	bool showInspector_ = true;
 	bool showContentBrowser_ = true;
+
+	// 非スキニング描画（CentralPlane / Sphere / Sprite / 背景）用の共通ダミー SkinningBuffer (useSkinning = 0)
+	Microsoft::WRL::ComPtr<ID3D12Resource> defaultSkinningResource_;
+
+	// アニメーション更新用 deltaTime 計測
+	std::chrono::steady_clock::time_point lastUpdateTime_{};
+	bool hasLastUpdateTime_ = false;
 };

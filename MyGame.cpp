@@ -20,6 +20,7 @@ void MyGame::Initialize()
 
 void MyGame::Draw()
 {
+#ifdef USE_IMGUI
 	// ---------------------------------------------------------
 	// 1. オフスクリーン描画パス（3Dシーン・背景・パーティクル）
 	// ---------------------------------------------------------
@@ -44,4 +45,12 @@ void MyGame::Draw()
 	//    ※メイン側のScene描画＆バリア遷移が完了済みなので安全
 	// ---------------------------------------------------------
 	imguiManager_->DrawPlatformWindows();
+#else
+	// Releaseビルド（ImGuiなし）：バックバッファへ直接シーンを描画する
+	dxCommon_->PreDraw();
+	srvManager_->PreDraw();
+	dxCommon_->GetCommandList()->SetGraphicsRootSignature(rootSignature_.Get());
+	SceneManager::GetInstance()->Draw();
+	dxCommon_->PostDraw();
+#endif
 }

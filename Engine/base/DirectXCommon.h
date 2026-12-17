@@ -33,6 +33,7 @@ Microsoft::WRL::ComPtr<ID3D12Resource> CreateDepthStenciTextureResource(ID3D12De
 D3D12_CPU_DESCRIPTOR_HANDLE GetCPUDescriptorHandle(ID3D12DescriptorHeap* descriptorHeap, uint32_t descriptorSize, uint32_t Index);
 D3D12_GPU_DESCRIPTOR_HANDLE GetGPUDescriptorHandle(ID3D12DescriptorHeap* descriptorHeap, uint32_t descriptorSize, uint32_t Index);
 
+ModelData LoadModelFile(const std::string& directoryPath, const std::string& fileName);
 ModelData LoadObjFile(const std::string& directoryPath, const std::string& fileName);
 MaterialData LoadMaterialTemplateFile(const std::string& directoryPath, const std::string& fileName);
 

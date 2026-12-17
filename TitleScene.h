@@ -33,4 +33,6 @@ private:
 	float logoSize_[2] = { 320.0f, 180.0f };
 	bool showToolbar_ = true;
 	bool showInspector_ = true;
+
+	Microsoft::WRL::ComPtr<ID3D12Resource> defaultSkinningResource_;
 };

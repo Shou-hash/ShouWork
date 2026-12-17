@@ -17,6 +17,12 @@
 #include <dbghelp.h>
 #include <strsafe.h>
 #include <wrl.h>
+#include <optional>
+#include <map>
+#include <unordered_map>
+#include <algorithm>
+#include <cmath>
+#include <cstring>
 
 // ★ nlohmann/json の追加
 #include "nlohmann/json.hpp"
@@ -66,6 +72,8 @@ struct VertexData {
 	Vector4 position;
 	float u, v;
 	Vector3 normal;
+	int32_t boneIndices[4] = { 0, 0, 0, 0 };
+	float boneWeights[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
 };
 
 struct Sphere {
@@ -127,21 +135,121 @@ struct SpotLight
 	float padding[1];       //!< 16バイト境界パディング (offset 60 / 計64バイト)
 };
 
+// === スキニング / アニメーション用構造体 ===
+constexpr uint32_t kMaxBones = 256;
+
+struct Quaternion {
+	float x = 0.0f;
+	float y = 0.0f;
+	float z = 0.0f;
+	float w = 1.0f;
+};
+
+struct QuaternionTransform {
+	Vector3 scale = { 1.0f, 1.0f, 1.0f };
+	Quaternion rotate = { 0.0f, 0.0f, 0.0f, 1.0f };
+	Vector3 translate = { 0.0f, 0.0f, 0.0f };
+};
+
+struct Node {
+	QuaternionTransform transform;
+	Matrix4x4 localMatrix{};
+	std::string name;
+	std::vector<Node> children;
+};
+
+struct Joint {
+	QuaternionTransform transform;
+	Matrix4x4 localMatrix{};
+	Matrix4x4 skeletonSpaceMatrix{};
+	Matrix4x4 inverseBindPoseMatrix{};
+	std::string name;
+	std::vector<int32_t> children;
+	int32_t index = -1;
+	std::optional<int32_t> parent;
+};
+
+struct Skeleton {
+	int32_t root = -1;
+	std::map<std::string, int32_t> jointMap;
+	std::vector<Joint> joints;
+};
+
+template <typename tValue>
+struct Keyframe {
+	float time = 0.0f;
+	tValue value{};
+};
+using KeyframeVector3 = Keyframe<Vector3>;
+using KeyframeQuaternion = Keyframe<Quaternion>;
+
+template <typename tValue>
+struct AnimationCurve {
+	std::vector<Keyframe<tValue>> keyframes;
+};
+
+struct NodeAnimation {
+	AnimationCurve<Vector3> translate;
+	AnimationCurve<Quaternion> rotate;
+	AnimationCurve<Vector3> scale;
+};
+
+struct Animation {
+	std::string name;
+	float duration = 0.0f;
+	std::map<std::string, NodeAnimation> nodeAnimations;
+};
+
+struct VertexWeightData {
+	float weight = 0.0f;
+	uint32_t vertexIndex = 0;
+};
+
+struct JointWeightData {
+	Matrix4x4 inverseBindPoseMatrix{};
+	std::vector<VertexWeightData> vertexWeights;
+};
+
+struct WellForGPU {
+	Matrix4x4 skeletonSpaceMatrix{};
+	Matrix4x4 skeletonSpaceInverseTransposeMatrix{};
+};
+
+struct SkinningBuffer {
+	uint32_t useSkinning = 0;
+	uint32_t padding[3] = { 0, 0, 0 };
+	WellForGPU bones[kMaxBones]{};
+};
+
+// D3D12 CBV の 256 バイト境界に切り上げ
+constexpr size_t kSkinningBufferSize = (sizeof(SkinningBuffer) + 255) & ~size_t(255);
+
 struct MaterialData {
 	std::string textureFilePath;
+	// .glb / .gltf 埋め込みテクスチャ用
+	std::string embeddedTextureKey;
+	std::vector<uint8_t> embeddedTextureData;
+	uint32_t embeddedWidth = 0;     // 非圧縮RGBA時の幅 (0 = PNG/JPG等の圧縮データ)
+	uint32_t embeddedHeight = 0;    // 非圧縮RGBA時の高さ
+	std::string embeddedFormatHint; // 例: "png", "jpg", "dds", "tga"
+	Vector4 baseColor = { 1.0f, 1.0f, 1.0f, 1.0f };
 };
 
-struct MeshData
-{
+struct MeshData {
 	std::vector<VertexData> vertices;
 	MaterialData material;
+	bool hasSkinning = false;
 };
 
-struct ModelData
-{
+struct ModelData {
 	std::vector<VertexData> vertices;
 	MaterialData material;
 	std::vector<MeshData> meshes;
+	Node rootNode;
+	Skeleton skeleton;
+	std::map<std::string, JointWeightData> skinClusterData;
+	std::vector<Animation> animations;
+	bool hasSkinning = false;
 };
 
 // Vector3 や Transform の相互変換（マクロで定義）

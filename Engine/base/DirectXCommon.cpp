@@ -2,6 +2,13 @@
 #include "Engine/Base/WinApp.h"
 #include "Engine/Base/SrvManager.h"
 
+#include <assimp/Importer.hpp>
+#include <assimp/scene.h>
+#include <assimp/postprocess.h>
+#include <algorithm>
+#include <cmath>
+#include <functional>
+
 // =========================================================
 // 1. ユーティリティ関数の実装
 // =========================================================
@@ -196,139 +203,380 @@ D3D12_GPU_DESCRIPTOR_HANDLE GetGPUDescriptorHandle(ID3D12DescriptorHeap* descrip
 	return handleGPU;
 }
 
-ModelData LoadObjFile(const std::string& directoryPath, const std::string& fileName)
+namespace {
+	Quaternion NormalizeQuat(const Quaternion& q) {
+		float len = std::sqrt(q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w);
+		if (len <= 1e-6f) {
+			return { 0.0f, 0.0f, 0.0f, 1.0f };
+		}
+		float inv = 1.0f / len;
+		return { q.x * inv, q.y * inv, q.z * inv, q.w * inv };
+	}
+
+	// Assimp列ベクトル・右手系行列 -> 本エンジン行ベクトル・左手系(X反転)行列: S * M^T * S
+	Matrix4x4 ConvertAiMatrixToLH(const aiMatrix4x4& src) {
+		aiMatrix4x4 t = src;
+		t.Transpose();
+
+		Matrix4x4 result{};
+		for (int r = 0; r < 4; ++r) {
+			for (int c = 0; c < 4; ++c) {
+				float v = t[r][c];
+				// 左からS、右からSを掛けるため (r==0) と (c==0) のいずれか一方のみ該当する要素の符号を反転
+				if ((r == 0) != (c == 0)) {
+					v = -v;
+				}
+				result.m[r][c] = v;
+			}
+		}
+		return result;
+	}
+
+	Node ReadNode(const aiNode* node) {
+		Node result;
+		result.name = node->mName.C_Str();
+		result.localMatrix = ConvertAiMatrixToLH(node->mTransformation);
+
+		aiVector3D aiScale, aiTranslate;
+		aiQuaternion aiRotate;
+		node->mTransformation.Decompose(aiScale, aiRotate, aiTranslate);
+
+		result.transform.scale = { aiScale.x, aiScale.y, aiScale.z };
+		// X反転鏡映下でのクォータニオン変換: (x, -y, -z, w)
+		result.transform.rotate = NormalizeQuat({ aiRotate.x, -aiRotate.y, -aiRotate.z, aiRotate.w });
+		result.transform.translate = { -aiTranslate.x, aiTranslate.y, aiTranslate.z };
+
+		result.children.resize(node->mNumChildren);
+		for (uint32_t i = 0; i < node->mNumChildren; ++i) {
+			result.children[i] = ReadNode(node->mChildren[i]);
+		}
+		return result;
+	}
+
+	int32_t BuildSkeletonJoint(const Node& node, std::optional<int32_t> parent, Skeleton& outSkeleton) {
+		Joint joint;
+		joint.name = node.name;
+		joint.transform = node.transform;
+		joint.localMatrix = node.localMatrix;
+		joint.skeletonSpaceMatrix = MakeIdentity4x4();
+		joint.inverseBindPoseMatrix = MakeIdentity4x4();
+		joint.index = static_cast<int32_t>(outSkeleton.joints.size());
+		joint.parent = parent;
+
+		outSkeleton.joints.push_back(joint);
+		outSkeleton.jointMap[joint.name] = joint.index;
+
+		// push_back後の再確保を避けるためインデックス経由でchildrenを追加
+		for (const Node& child : node.children) {
+			int32_t childIndex = BuildSkeletonJoint(child, joint.index, outSkeleton);
+			outSkeleton.joints[joint.index].children.push_back(childIndex);
+		}
+		return joint.index;
+	}
+
+	Skeleton CreateSkeletonFromNode(const Node& rootNode) {
+		Skeleton skeleton;
+		skeleton.root = BuildSkeletonJoint(rootNode, std::nullopt, skeleton);
+		return skeleton;
+	}
+}
+
+ModelData LoadModelFile(const std::string& directoryPath, const std::string& fileName)
 {
 	ModelData modelData;
-	std::vector<Vector4> positions;
-	std::vector<Vector3> normals;
-	std::vector<Vector2> texcoords;
-	std::string line;
 
-	std::ifstream file(directoryPath + "/" + fileName);
+	Assimp::Importer importer;
+	std::filesystem::path fullPath = directoryPath.empty()
+		? std::filesystem::path(fileName)
+		: (std::filesystem::path(directoryPath) / fileName);
+	std::string filePath = fullPath.generic_string();
+	std::filesystem::path baseDir = fullPath.parent_path();
 
-	if (!file.is_open())
-	{
-		Log("Error: Failed to open OBJ file: " + directoryPath + "/" + fileName + "\n");
+	const aiScene* scene = importer.ReadFile(
+		filePath.c_str(),
+		aiProcess_FlipWindingOrder | aiProcess_FlipUVs | aiProcess_Triangulate | aiProcess_GenNormals | aiProcess_LimitBoneWeights
+	);
+
+	if (!scene || !scene->HasMeshes()) {
+		Log("Error: Failed to load model file with Assimp: " + filePath + " (" + importer.GetErrorString() + ")\n");
+		assert(false && "Assimp failed to load model file.");
 		return modelData;
 	}
 
-	MeshData currentMesh;
-	std::string currentMtlFile = "";
+	// 1. ノード階層 & スケルトン構築
+	if (scene->mRootNode) {
+		modelData.rootNode = ReadNode(scene->mRootNode);
+		modelData.skeleton = CreateSkeletonFromNode(modelData.rootNode);
+	}
 
-	while (std::getline(file, line))
-	{
-		std::string identifier;
-		std::istringstream s(line);
-		s >> identifier;
-
-		if (identifier == "mtllib")
-		{
-			s >> currentMtlFile;
+	auto extractMaterial = [&](uint32_t materialIndex) -> MaterialData {
+		MaterialData matData{};
+		if (materialIndex >= scene->mNumMaterials) {
+			return matData;
 		}
-		else if (identifier == "usemtl")
-		{
-			if (!currentMesh.vertices.empty())
-			{
-				modelData.meshes.push_back(currentMesh);
-				currentMesh = MeshData();
+		aiMaterial* material = scene->mMaterials[materialIndex];
+
+		// ベースカラー取得 (glTF PBR優先 -> Diffuseへフォールバック)
+		aiColor4D color(1.0f, 1.0f, 1.0f, 1.0f);
+		if (material->Get(AI_MATKEY_BASE_COLOR, color) == AI_SUCCESS ||
+			material->Get(AI_MATKEY_COLOR_DIFFUSE, color) == AI_SUCCESS) {
+			matData.baseColor = { color.r, color.g, color.b, color.a };
+		}
+
+		// テクスチャ取得 (glTF BASE_COLOR優先 -> DIFFUSEへフォールバック)
+		aiString textureFilePath;
+		bool hasTexture = false;
+		if (material->GetTextureCount(aiTextureType_BASE_COLOR) > 0 &&
+			material->GetTexture(aiTextureType_BASE_COLOR, 0, &textureFilePath) == AI_SUCCESS) {
+			hasTexture = true;
+		}
+		else if (material->GetTextureCount(aiTextureType_DIFFUSE) > 0 &&
+			material->GetTexture(aiTextureType_DIFFUSE, 0, &textureFilePath) == AI_SUCCESS) {
+			hasTexture = true;
+		}
+
+		if (hasTexture) {
+			const aiTexture* embeddedTex = scene->GetEmbeddedTexture(textureFilePath.C_Str());
+			if (embeddedTex) {
+				matData.embeddedTextureKey = filePath + "#" + textureFilePath.C_Str();
+				if (embeddedTex->mHeight == 0) {
+					const auto* bytes = reinterpret_cast<const uint8_t*>(embeddedTex->pcData);
+					matData.embeddedTextureData.assign(bytes, bytes + embeddedTex->mWidth);
+					matData.embeddedFormatHint = embeddedTex->achFormatHint;
+				}
+				else {
+					matData.embeddedWidth = embeddedTex->mWidth;
+					matData.embeddedHeight = embeddedTex->mHeight;
+					const size_t pixelCount = static_cast<size_t>(embeddedTex->mWidth) * embeddedTex->mHeight;
+					matData.embeddedTextureData.resize(pixelCount * 4);
+					for (size_t i = 0; i < pixelCount; ++i) {
+						const aiTexel& t = embeddedTex->pcData[i];
+						matData.embeddedTextureData[i * 4 + 0] = t.r;
+						matData.embeddedTextureData[i * 4 + 1] = t.g;
+						matData.embeddedTextureData[i * 4 + 2] = t.b;
+						matData.embeddedTextureData[i * 4 + 3] = t.a;
+					}
+				}
 			}
-			std::string materialName;
-			s >> materialName;
-			if (!currentMtlFile.empty())
-			{
-				currentMesh.material = LoadMaterialTemplateFile(directoryPath, currentMtlFile);
+			else {
+				std::filesystem::path rawPath(textureFilePath.C_Str());
+				std::filesystem::path resolvedPath = (baseDir / rawPath).lexically_normal();
+
+				std::error_code ec;
+				if (!std::filesystem::exists(resolvedPath, ec) || ec) {
+					std::filesystem::path fallbackPath = (baseDir / rawPath.filename()).lexically_normal();
+					if (std::filesystem::exists(fallbackPath, ec) && !ec) {
+						resolvedPath = fallbackPath;
+					}
+				}
+				matData.textureFilePath = resolvedPath.generic_string();
 			}
 		}
-		else if (identifier == "v")
-		{
-			Vector4 position;
-			s >> position.x >> position.y >> position.z;
-			position.w = 1.0f;
-			positions.push_back(position);
-		}
-		else if (identifier == "vt")
-		{
-			Vector2 texcoord;
-			s >> texcoord.x >> texcoord.y;
-			texcoord.y = 1.0f - texcoord.y;
-			texcoords.push_back(texcoord);
-		}
-		else if (identifier == "vn")
-		{
-			Vector3 normal;
-			s >> normal.x >> normal.y >> normal.z;
-			normals.push_back(normal);
-		}
-		else if (identifier == "f")
-		{
-			VertexData triangle[3];
 
-			for (int32_t faceVertex = 0; faceVertex < 3; ++faceVertex)
-			{
-				std::string vertexDefinition;
-				s >> vertexDefinition;
+		return matData;
+		};
 
-				std::istringstream v(vertexDefinition);
-				std::string indexElement;
+	auto appendMesh = [&](aiMesh* mesh, const aiMatrix4x4& globalTransform) {
+		MeshData meshData;
+		const bool hasBones = mesh->HasBones();
+		meshData.hasSkinning = hasBones;
+		if (hasBones) {
+			modelData.hasSkinning = true;
+		}
 
-				size_t positionIndex = 0;
-				if (std::getline(v, indexElement, '/') && !indexElement.empty()) {
-					positionIndex = std::stoull(indexElement) - 1;
+		// ボーンウェイト収集（スキニングメッシュはメッシュローカル空間のまま保持し、ジョイント行列で変形）
+		struct Influence { int32_t jointIndex; float weight; };
+		std::vector<std::vector<Influence>> vertexInfluences;
+		if (hasBones) {
+			vertexInfluences.resize(mesh->mNumVertices);
+			for (uint32_t boneIndex = 0; boneIndex < mesh->mNumBones; ++boneIndex) {
+				const aiBone* bone = mesh->mBones[boneIndex];
+				std::string jointName = bone->mName.C_Str();
+				Matrix4x4 inverseBindPose = ConvertAiMatrixToLH(bone->mOffsetMatrix);
+
+				JointWeightData& jointWeightData = modelData.skinClusterData[jointName];
+				jointWeightData.inverseBindPoseMatrix = inverseBindPose;
+
+				auto it = modelData.skeleton.jointMap.find(jointName);
+				if (it == modelData.skeleton.jointMap.end()) {
+					continue;
+				}
+				int32_t jointIndex = it->second;
+				if (jointIndex < static_cast<int32_t>(modelData.skeleton.joints.size())) {
+					modelData.skeleton.joints[jointIndex].inverseBindPoseMatrix = inverseBindPose;
 				}
 
-				size_t texcoordIndex = 0;
-				bool hasTexcoord = false;
-				if (std::getline(v, indexElement, '/') && !indexElement.empty()) {
-					texcoordIndex = std::stoull(indexElement) - 1;
-					hasTexcoord = true;
+				if (jointIndex >= static_cast<int32_t>(kMaxBones)) {
+					Log("Warning: Joint index exceeds kMaxBones(256): " + jointName + "\n");
+					continue;
 				}
 
-				size_t normalIndex = 0;
-				bool hasNormal = false;
-				if (std::getline(v, indexElement, '/') && !indexElement.empty()) {
-					normalIndex = std::stoull(indexElement) - 1;
-					hasNormal = true;
+				for (uint32_t wIdx = 0; wIdx < bone->mNumWeights; ++wIdx) {
+					const aiVertexWeight& vw = bone->mWeights[wIdx];
+					if (vw.mWeight > 0.0f && vw.mVertexId < mesh->mNumVertices) {
+						jointWeightData.vertexWeights.push_back({ vw.mWeight, vw.mVertexId });
+						vertexInfluences[vw.mVertexId].push_back({ jointIndex, vw.mWeight });
+					}
 				}
+			}
 
+			// 頂点ごとにウェイト降順ソートして上位4本に絞り正規化
+			for (auto& list : vertexInfluences) {
+				std::sort(list.begin(), list.end(), [](const Influence& a, const Influence& b) {
+					return a.weight > b.weight;
+					});
+				if (list.size() > 4) {
+					list.resize(4);
+				}
+				float sum = 0.0f;
+				for (const auto& inf : list) {
+					sum += inf.weight;
+				}
+				if (sum > 1e-6f) {
+					for (auto& inf : list) {
+						inf.weight /= sum;
+					}
+				}
+			}
+		}
+
+		const aiMatrix4x4 effectiveTransform = hasBones ? aiMatrix4x4() : globalTransform;
+		const float det = effectiveTransform.Determinant();
+		const bool isMirrored = (det < 0.0f);
+		aiMatrix3x3 normalMatrix(effectiveTransform);
+		if (std::abs(det) > 1e-6f) {
+			normalMatrix.Inverse().Transpose();
+		}
+
+		for (uint32_t faceIndex = 0; faceIndex < mesh->mNumFaces; ++faceIndex) {
+			const aiFace& face = mesh->mFaces[faceIndex];
+			if (face.mNumIndices != 3) { continue; }
+
+			for (uint32_t i = 0; i < 3; ++i) {
+				const uint32_t element = isMirrored ? (2 - i) : i;
+				const uint32_t vertexIndex = face.mIndices[element];
+
+				const aiVector3D pos = effectiveTransform * mesh->mVertices[vertexIndex];
 				VertexData vertex{};
-				if (positionIndex < positions.size()) {
-					vertex.position = positions[positionIndex];
+				// 右手系(OBJ/glTF) -> 左手系(DirectX) のため X 成分を反転
+				vertex.position = { -pos.x, pos.y, pos.z, 1.0f };
+
+				if (mesh->HasNormals()) {
+					aiVector3D n = normalMatrix * mesh->mNormals[vertexIndex];
+					if (n.SquareLength() > 1e-12f) {
+						n.Normalize();
+					}
+					vertex.normal = { -n.x, n.y, n.z };
+				}
+				else {
+					vertex.normal = { 0.0f, 0.0f, -1.0f };
 				}
 
-				if (hasTexcoord && texcoordIndex < texcoords.size()) {
-					vertex.u = texcoords[texcoordIndex].x;
-					vertex.v = texcoords[texcoordIndex].y;
+				if (mesh->HasTextureCoords(0)) {
+					const aiVector3D& texcoord = mesh->mTextureCoords[0][vertexIndex];
+					vertex.u = texcoord.x;
+					vertex.v = texcoord.y;
 				}
 				else {
 					vertex.u = 0.0f;
 					vertex.v = 0.0f;
 				}
 
-				if (hasNormal && normalIndex < normals.size()) {
-					vertex.normal = normals[normalIndex];
-				}
-				else {
-					vertex.normal = Vector3{ 0.0f, 0.0f, -1.0f };
+				if (hasBones && vertexIndex < vertexInfluences.size()) {
+					const auto& list = vertexInfluences[vertexIndex];
+					for (size_t k = 0; k < list.size() && k < 4; ++k) {
+						vertex.boneIndices[k] = list[k].jointIndex;
+						vertex.boneWeights[k] = list[k].weight;
+					}
 				}
 
-				vertex.position.x *= -1.0f;
-				vertex.normal.x *= -1.0f;
-
-				triangle[faceVertex] = vertex;
+				meshData.vertices.push_back(vertex);
+				modelData.vertices.push_back(vertex);
 			}
+		}
 
-			currentMesh.vertices.push_back(triangle[2]);
-			currentMesh.vertices.push_back(triangle[1]);
-			currentMesh.vertices.push_back(triangle[0]);
+		meshData.material = extractMaterial(mesh->mMaterialIndex);
+		if (modelData.material.textureFilePath.empty() && modelData.material.embeddedTextureData.empty()) {
+			modelData.material = meshData.material;
+		}
+
+		if (!meshData.vertices.empty()) {
+			modelData.meshes.push_back(std::move(meshData));
+		}
+		};
+
+	// 2. ノード階層を再帰走査してメッシュを構築
+	std::function<void(const aiNode*, const aiMatrix4x4&)> processNode =
+		[&](const aiNode* node, const aiMatrix4x4& parentTransform) {
+		aiMatrix4x4 globalTransform = parentTransform * node->mTransformation;
+		for (uint32_t i = 0; i < node->mNumMeshes; ++i) {
+			appendMesh(scene->mMeshes[node->mMeshes[i]], globalTransform);
+		}
+		for (uint32_t i = 0; i < node->mNumChildren; ++i) {
+			processNode(node->mChildren[i], globalTransform);
+		}
+		};
+
+	if (scene->mRootNode) {
+		processNode(scene->mRootNode, aiMatrix4x4());
+	}
+
+	if (modelData.meshes.empty()) {
+		aiMatrix4x4 identityMat;
+		for (uint32_t meshIndex = 0; meshIndex < scene->mNumMeshes; ++meshIndex) {
+			appendMesh(scene->mMeshes[meshIndex], identityMat);
 		}
 	}
 
-	if (!currentMesh.vertices.empty())
-	{
-		modelData.meshes.push_back(currentMesh);
+	// 3. アニメーション解析
+	for (uint32_t animIdx = 0; animIdx < scene->mNumAnimations; ++animIdx) {
+		const aiAnimation* aiAnim = scene->mAnimations[animIdx];
+		Animation anim;
+		anim.name = (aiAnim->mName.length > 0) ? aiAnim->mName.C_Str() : ("Anim_" + std::to_string(animIdx));
+		const double ticksPerSecond = (aiAnim->mTicksPerSecond != 0.0) ? aiAnim->mTicksPerSecond : 25.0;
+		anim.duration = static_cast<float>(aiAnim->mDuration / ticksPerSecond);
+
+		for (uint32_t chIdx = 0; chIdx < aiAnim->mNumChannels; ++chIdx) {
+			const aiNodeAnim* nodeAnim = aiAnim->mChannels[chIdx];
+			NodeAnimation& dst = anim.nodeAnimations[nodeAnim->mNodeName.C_Str()];
+
+			dst.translate.keyframes.reserve(nodeAnim->mNumPositionKeys);
+			for (uint32_t k = 0; k < nodeAnim->mNumPositionKeys; ++k) {
+				const aiVectorKey& key = nodeAnim->mPositionKeys[k];
+				dst.translate.keyframes.push_back({
+					static_cast<float>(key.mTime / ticksPerSecond),
+					{ -key.mValue.x, key.mValue.y, key.mValue.z }
+					});
+			}
+
+			dst.rotate.keyframes.reserve(nodeAnim->mNumRotationKeys);
+			for (uint32_t k = 0; k < nodeAnim->mNumRotationKeys; ++k) {
+				const aiQuatKey& key = nodeAnim->mRotationKeys[k];
+				dst.rotate.keyframes.push_back({
+					static_cast<float>(key.mTime / ticksPerSecond),
+					NormalizeQuat({ key.mValue.x, -key.mValue.y, -key.mValue.z, key.mValue.w })
+					});
+			}
+
+			dst.scale.keyframes.reserve(nodeAnim->mNumScalingKeys);
+			for (uint32_t k = 0; k < nodeAnim->mNumScalingKeys; ++k) {
+				const aiVectorKey& key = nodeAnim->mScalingKeys[k];
+				dst.scale.keyframes.push_back({
+					static_cast<float>(key.mTime / ticksPerSecond),
+					{ key.mValue.x, key.mValue.y, key.mValue.z }
+					});
+			}
+		}
+
+		modelData.animations.push_back(std::move(anim));
 	}
 
 	return modelData;
+}
+
+ModelData LoadObjFile(const std::string& directoryPath, const std::string& fileName)
+{
+	return LoadModelFile(directoryPath, fileName);
 }
 
 MaterialData LoadMaterialTemplateFile(const std::string& directoryPath, const std::string& fileName)

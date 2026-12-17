@@ -7,7 +7,9 @@
 #include "Engine/Base/SceneManager.h"
 #include <algorithm>
 #include <cctype>
-
+#include <chrono>
+#include <cstring>
+#include <unordered_set>
 
 void GameScene::Finalize() {
 	if (soundManager) {
@@ -87,12 +89,30 @@ void GameScene::InitializeResources(ID3D12Device* device, ID3D12GraphicsCommandL
 	textureSrvHandleGPU3 = TextureManager::GetInstance()->LoadTextureAndCreateSRV("Resources/uvChecker.png");
 	textureSrvHandleCircle = TextureManager::GetInstance()->LoadTextureAndCreateSRV("Resources/circle.png");
 
+	defaultSkinningResource_ = CreateBufferResource(device, kSkinningBufferSize);
+	SkinningBuffer* defaultSkinningData = nullptr;
+	defaultSkinningResource_->Map(0, nullptr, reinterpret_cast<void**>(&defaultSkinningData));
+	if (defaultSkinningData) {
+		std::memset(defaultSkinningData, 0, sizeof(SkinningBuffer));
+		Matrix4x4 id = MakeIdentity4x4();
+		for (uint32_t i = 0; i < kMaxBones; ++i) {
+			defaultSkinningData->bones[i].skeletonSpaceMatrix = id;
+			defaultSkinningData->bones[i].skeletonSpaceInverseTransposeMatrix = id;
+		}
+	}
+
 	ModelLoader::Initialize(device, commandList, textureSrvHandleGPU3);
 	ModelDraw::Initialize(commandList, directionalLightResource.Get());
 
 	modelEntries.push_back(Model::CreateFromOBJ("suzanne", true));
 	playerModel_ = Model::CreateFromOBJ("player", true);
 	modelEntries.push_back(playerModel_);
+	
+	auto glbPlayer = Model::CreateFromFile("Resources/Characters_v2/Player/Player.glb", "Player_v2");
+	if (glbPlayer) {
+		modelEntries.push_back(glbPlayer);
+	}
+	
 	worldModel_ = Model::CreateFromOBJ("world", true); // 追加 ("Resources/world/world.obj" を読み込み)
 	modelEntries.push_back(worldModel_);               // モード0の一覧・Hierarchyにも出す場合
 	modelEntries.push_back(Model::CreateFromOBJ("enemy", true));
@@ -440,13 +460,49 @@ void GameScene::Update() {
 		transform.rotate.y = sphereRotate[1] * (std::numbers::pi_v<float> / 180.0f);
 		transform.rotate.z = sphereRotate[2] * (std::numbers::pi_v<float> / 180.0f);
 
-		// 逆転置行列を求めるヘルパー
+		// 逆転置行列を求めるヘルパー（部分ピボット選択付き・90度回転時の破綻回避）
 		auto MakeInverseTranspose = [](const Matrix4x4& m) -> Matrix4x4 {
-			Matrix4x4 inv = Inverse(m);
+			double a[4][8]{};
+			for (int i = 0; i < 4; ++i) {
+				for (int j = 0; j < 4; ++j) {
+					a[i][j] = static_cast<double>(m.m[i][j]);
+				}
+				a[i][4 + i] = 1.0;
+			}
+			for (int i = 0; i < 4; ++i) {
+				int pivotRow = i;
+				double maxVal = std::abs(a[i][i]);
+				for (int r = i + 1; r < 4; ++r) {
+					double v = std::abs(a[r][i]);
+					if (v > maxVal) {
+						maxVal = v;
+						pivotRow = r;
+					}
+				}
+				if (maxVal < 1e-12) {
+					return MakeIdentity4x4();
+				}
+				if (pivotRow != i) {
+					for (int j = 0; j < 8; ++j) {
+						std::swap(a[i][j], a[pivotRow][j]);
+					}
+				}
+				double pivot = a[i][i];
+				for (int j = 0; j < 8; ++j) {
+					a[i][j] /= pivot;
+				}
+				for (int k = 0; k < 4; ++k) {
+					if (k == i) continue;
+					double factor = a[k][i];
+					for (int j = 0; j < 8; ++j) {
+						a[k][j] -= factor * a[i][j];
+					}
+				}
+			}
 			Matrix4x4 result{};
 			for (int r = 0; r < 4; ++r) {
 				for (int c = 0; c < 4; ++c) {
-					result.m[r][c] = inv.m[c][r];
+					result.m[r][c] = static_cast<float>(a[c][4 + r]);
 				}
 			}
 			return result;
@@ -508,7 +564,23 @@ void GameScene::Update() {
 		sphereUVTranslate.y = uiSphereUVTranslate[1];
 		sphereMaterialData->uvTransform = MakeUVTransformMatrix(sphereUVScale, sphereUVRotate, sphereUVTranslate);
 
+		float animDeltaTime = 1.0f / 60.0f;
+		{
+			auto now = std::chrono::steady_clock::now();
+			if (hasLastUpdateTime_) {
+				animDeltaTime = std::chrono::duration<float>(now - lastUpdateTime_).count();
+				animDeltaTime = std::clamp(animDeltaTime, 0.0f, 0.1f);
+			}
+			lastUpdateTime_ = now;
+			hasLastUpdateTime_ = true;
+		}
+
+		std::unordered_set<Model*> updatedAnimModels;
 		for (auto& model : modelEntries) {
+			if (!model) { continue; }
+			if (updatedAnimModels.insert(model.get()).second) {
+				model->UpdateAnimation(animDeltaTime);
+			}
 			for (auto& inst : model->instances) {
 				if (inst.materialData) {
 					inst.uvScale.x = inst.uiUVScale[0];
@@ -522,6 +594,7 @@ void GameScene::Update() {
 					Matrix4x4 mWorld = MakeAffineMatrix(inst.transform.scale, inst.transform.rotate, inst.transform.translate);
 					inst.wvpData->WVP = Multiply(mWorld, Multiply(viewMatrix, projectionMatrix));
 					inst.wvpData->World = mWorld;
+					inst.wvpData->WorldInverseTranspose = MakeInverseTranspose(mWorld);
 				}
 			}
 		}
@@ -636,7 +709,9 @@ void GameScene::DrawHierarchyPanel() {
 			// 右クリックメニュー（複製・削除）
 			if (ImGui::BeginPopupContextItem()) {
 				if (ImGui::MenuItem("Duplicate")) {
-					auto dup = Model::CreateFromOBJ(modelEntries[i]->name, true);
+					auto dup = !modelEntries[i]->sourcePath.empty()
+						? Model::CreateFromFile(modelEntries[i]->sourcePath, modelEntries[i]->name)
+						: Model::CreateFromOBJ(modelEntries[i]->name, true);
 					if (dup) {
 						modelEntries.push_back(dup);
 						selectedTarget_ = InspectorTarget::Model;
@@ -697,9 +772,9 @@ void GameScene::DrawHierarchyPanel() {
 		}
 	}
 
-	// 余白への .obj ドラッグ&ドロップでモデル追加
+	// 余白への .obj / .gltf / .glb ドラッグ&ドロップでモデル追加
 	ImGui::Separator();
-	ImGui::TextDisabled("Drop .obj here to add model");
+	ImGui::TextDisabled("Drop .obj / .gltf / .glb here to add model");
 	ImGui::Dummy(ImVec2(ImGui::GetContentRegionAvail().x, std::max(40.0f, ImGui::GetContentRegionAvail().y)));
 	if (ImGui::BeginDragDropTarget()) {
 		if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload("CONTENT_BROWSER_ITEM")) {
@@ -709,9 +784,8 @@ void GameScene::DrawHierarchyPanel() {
 			std::transform(ext.begin(), ext.end(), ext.begin(),
 				[](unsigned char c) { return static_cast<char>(std::tolower(c)); });
 
-			if (ext == ".obj") {
-				std::string modelName = p.stem().string();
-				auto newModel = Model::CreateFromOBJ(modelName, true);
+			if (ext == ".obj" || ext == ".gltf" || ext == ".glb") {
+				auto newModel = Model::CreateFromFile(droppedPath);
 				if (newModel) {
 					modelEntries.push_back(newModel);
 					selectedTarget_ = InspectorTarget::Model;
@@ -810,6 +884,58 @@ void GameScene::DrawInspectorPanel() {
 					ImGui::RadioButton("MonsterBall", &inst.textureIndex, 1); ImGui::SameLine();
 					ImGui::RadioButton("uvChecker", &inst.textureIndex, 2);
 					DrawTextureDropTarget("Drop PNG Here (Model)", inst.defaultSrvGpuHandle, &inst.textureIndex);
+				}
+
+				if (model->hasSkinning || !model->animations.empty()) {
+					if (ImGui::CollapsingHeader("Animation", ImGuiTreeNodeFlags_DefaultOpen)) {
+						ImGui::Text("Skinning: %s | Bones: %zu | Clips: %zu",
+							model->hasSkinning ? "Yes" : "No",
+							model->skeleton.joints.size(),
+							model->animations.size());
+
+						if (model->skeleton.joints.size() > kMaxBones) {
+							ImGui::TextColored(ImVec4(1.0f, 0.35f, 0.35f, 1.0f),
+								"Warning: Bones exceed kMaxBones (%u).", kMaxBones);
+						}
+
+						if (!model->animations.empty()) {
+							size_t safeIdx = std::min(model->currentAnimationIndex, model->animations.size() - 1);
+							std::string currentName = model->GetAnimationName(safeIdx);
+							if (ImGui::BeginCombo("Clip", currentName.c_str())) {
+								for (size_t aIdx = 0; aIdx < model->animations.size(); ++aIdx) {
+									bool isSelected = (safeIdx == aIdx);
+									std::string clipLabel = std::format("{}##anim_{}", model->GetAnimationName(aIdx), aIdx);
+									if (ImGui::Selectable(clipLabel.c_str(), isSelected)) {
+										model->PlayAnimation(aIdx, model->loopAnimation, true);
+									}
+									if (isSelected) {
+										ImGui::SetItemDefaultFocus();
+									}
+								}
+								ImGui::EndCombo();
+							}
+
+							if (ImGui::Button(model->isPlayingAnimation ? "Pause" : "Play", ImVec2(72.0f, 0.0f))) {
+								model->isPlayingAnimation = !model->isPlayingAnimation;
+							}
+							ImGui::SameLine();
+							if (ImGui::Button("Restart", ImVec2(72.0f, 0.0f))) {
+								model->PlayAnimation(safeIdx, model->loopAnimation, true);
+							}
+							ImGui::SameLine();
+							ImGui::Checkbox("Loop", &model->loopAnimation);
+
+							float duration = model->animations[safeIdx].duration;
+							if (duration > 0.0f) {
+								if (ImGui::SliderFloat("Time (s)", &model->animationTime, 0.0f, duration, "%.2f")) {
+									model->UpdateAnimation(0.0f);
+								}
+							}
+						}
+						else {
+							ImGui::TextDisabled("Rigged mesh (no animation clips found).");
+						}
+					}
 				}
 
 				// 砂漠モード時の playerModel_ コライダー設定
@@ -963,6 +1089,8 @@ void GameScene::Draw() {
 		particle_->Update(commandList, viewMatrix, projectionMatrix);
 	}
 
+	LightManger::GetInstance()->SetCameraPosition(debugCamera.GetTranslation());
+
 	// モード1~6: 専用演出モード
 	if (sceneMode_ != 0) {
 		// Worldモード(6)の描画
@@ -1004,10 +1132,13 @@ void GameScene::Draw() {
 		if (customPlaneTexture_.ptr != 0) {
 			currentTextureHandle = customPlaneTexture_;
 		}
+		LightManger::GetInstance()->Bind(commandList);
+		commandList->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
 		commandList->SetGraphicsRootConstantBufferView(0, materialResource->GetGPUVirtualAddress());
 		commandList->SetGraphicsRootConstantBufferView(1, directionalLightResource->GetGPUVirtualAddress());
 		commandList->SetGraphicsRootConstantBufferView(2, wvpResource->GetGPUVirtualAddress());
 		commandList->SetGraphicsRootDescriptorTable(3, currentTextureHandle);
+		commandList->SetGraphicsRootConstantBufferView(7, defaultSkinningResource_->GetGPUVirtualAddress());
 		commandList->IASetVertexBuffers(0, 1, &inst.vertexBufferView);
 		commandList->DrawInstanced(inst.vertexCount, 1, 0, 0);
 	}
@@ -1032,6 +1163,7 @@ void GameScene::Draw() {
 		commandList->SetGraphicsRootConstantBufferView(1, directionalLightResource->GetGPUVirtualAddress());
 		commandList->SetGraphicsRootConstantBufferView(2, sphereWvpResource->GetGPUVirtualAddress());
 		commandList->SetGraphicsRootDescriptorTable(3, currentSphereTextureHandle);
+		commandList->SetGraphicsRootConstantBufferView(7, defaultSkinningResource_->GetGPUVirtualAddress());
 		commandList->IASetVertexBuffers(0, 1, &sphereVertexBufferView);
 		commandList->DrawInstanced(static_cast<UINT>(sphereVertices.size()), 1, 0, 0);
 	}
@@ -1057,10 +1189,13 @@ void GameScene::Draw() {
 			currentSpriteTextureHandle = customSpriteTexture_;
 		}
 
+		LightManger::GetInstance()->Bind(commandList);
+		commandList->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
 		commandList->SetGraphicsRootConstantBufferView(0, spriteMaterialResource->GetGPUVirtualAddress());
 		commandList->SetGraphicsRootConstantBufferView(1, directionalLightResource->GetGPUVirtualAddress());
 		commandList->SetGraphicsRootConstantBufferView(2, spriteWvpResource->GetGPUVirtualAddress());
 		commandList->SetGraphicsRootDescriptorTable(3, currentSpriteTextureHandle);
+		commandList->SetGraphicsRootConstantBufferView(7, defaultSkinningResource_->GetGPUVirtualAddress());
 		commandList->IASetVertexBuffers(0, 1, &inst.vertexBufferView);
 		commandList->DrawInstanced(inst.vertexCount, 1, 0, 0);
 	}
@@ -1143,10 +1278,12 @@ void GameScene::DrawBackground(ID3D12GraphicsCommandList* commandList) {
 
 	BlendManager::GetInstance()->SetPipelineState(commandList, kBlendModeNormal);
 	commandList->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+	LightManger::GetInstance()->Bind(commandList);
 	commandList->SetGraphicsRootConstantBufferView(0, bgMaterialResource->GetGPUVirtualAddress());
 	commandList->SetGraphicsRootConstantBufferView(1, directionalLightResource->GetGPUVirtualAddress());
 	commandList->SetGraphicsRootConstantBufferView(2, bgWvpResource->GetGPUVirtualAddress());
 	commandList->SetGraphicsRootDescriptorTable(3, whiteTextureHandle);
+	commandList->SetGraphicsRootConstantBufferView(7, defaultSkinningResource_->GetGPUVirtualAddress());
 	commandList->IASetVertexBuffers(0, 1, &bgVertexBufferView);
 	commandList->DrawInstanced(6, 1, 0, 0);
 }

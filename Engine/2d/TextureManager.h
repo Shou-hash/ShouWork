@@ -19,6 +19,15 @@ public:
         D3D12_GPU_DESCRIPTOR_HANDLE srvHandleGPU;
     };
 
+    // メモリ上の画像データ(.glb埋め込みテクスチャ等)からロードして GPU ハンドルを返す
+    D3D12_GPU_DESCRIPTOR_HANDLE LoadTextureFromMemoryAndCreateSRV(
+        const std::string& cacheKey,
+        const uint8_t* data,
+        size_t dataSize,
+        uint32_t uncompressedWidth = 0,
+        uint32_t uncompressedHeight = 0,
+        const std::string& formatHint = "");
+
     // シングルトンインスタンスの取得
     static TextureManager* GetInstance();
 

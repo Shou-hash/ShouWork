@@ -36,6 +36,20 @@ void TitleScene::Initialize()
 	std::memset(dummyPtr, 0, 256);
 	dummyCbvResource_->Unmap(0, nullptr);
 
+	// ルートスロット[7](SkinningBuffer) 用のダミーCBV (useSkinning = 0 / 単位行列)
+	defaultSkinningResource_ = CreateBufferResource(device, kSkinningBufferSize);
+	SkinningBuffer* defaultSkinningData = nullptr;
+	defaultSkinningResource_->Map(0, nullptr, reinterpret_cast<void**>(&defaultSkinningData));
+	if (defaultSkinningData) {
+		std::memset(defaultSkinningData, 0, sizeof(SkinningBuffer));
+		Matrix4x4 id = MakeIdentity4x4();
+		for (uint32_t i = 0; i < kMaxBones; ++i) {
+			defaultSkinningData->bones[i].skeletonSpaceMatrix = id;
+			defaultSkinningData->bones[i].skeletonSpaceInverseTransposeMatrix = id;
+		}
+	}
+	defaultSkinningResource_->Unmap(0, nullptr);
+
 	// ルートシグネチャが要求するので平行光源も用意する
 	lightResource_ = CreateBufferResource(device, sizeof(DirectionalLight));
 	lightResource_->Map(0, nullptr, reinterpret_cast<void**>(&lightData_));
@@ -56,6 +70,8 @@ void TitleScene::Initialize()
 void TitleScene::Finalize()
 {
 	WaitForGPU();
+	defaultSkinningResource_.Reset();
+	dummyCbvResource_.Reset();
 	input_.reset();
 }
 
@@ -130,8 +146,11 @@ void TitleScene::Update()
 
 void TitleScene::Draw()
 {
+	if (!planeModel_ || planeModel_->instances.empty()) { return; }
+
 	ID3D12GraphicsCommandList* commandList = ctx_.dxCommon->GetCommandList();
 	BlendManager::GetInstance()->SetPipelineState(commandList, kBlendModeNormal);
+	commandList->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
 
 	auto& inst = planeModel_->instances[0];
 	commandList->SetGraphicsRootConstantBufferView(0, materialResource_->GetGPUVirtualAddress());
@@ -140,6 +159,8 @@ void TitleScene::Draw()
 	commandList->SetGraphicsRootDescriptorTable(3, textureHandle_);
 	commandList->SetGraphicsRootConstantBufferView(4, dummyCbvResource_->GetGPUVirtualAddress());
 	commandList->SetGraphicsRootConstantBufferView(5, dummyCbvResource_->GetGPUVirtualAddress());
+	commandList->SetGraphicsRootConstantBufferView(6, dummyCbvResource_->GetGPUVirtualAddress());
+	commandList->SetGraphicsRootConstantBufferView(7, defaultSkinningResource_->GetGPUVirtualAddress());
 	commandList->IASetVertexBuffers(0, 1, &inst.vertexBufferView);
 	commandList->DrawInstanced(inst.vertexCount, 1, 0, 0);
 }
