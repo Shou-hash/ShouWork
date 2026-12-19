@@ -54,6 +54,17 @@ void Framework::Initialize()
 		DXGI_FORMAT_D24_UNORM_S8_UINT
 	);
 
+	Time::Initialize();
+
+	PostProcessManager::GetInstance()->Initialize(
+		dxCommon_.get(),
+		srvManager_.get(),
+		dxcUtils_.Get(),
+		dxcCompiler_.Get(),
+		dxcIncludeHandler_.Get()
+	);
+	dxCommon_->SetSceneDisplaySrvHandle(PostProcessManager::GetInstance()->GetOutputSrvHandle());
+
 	// シーンへ渡すエンジン層の機能
 	sceneContext_ = { winApp_.get(), dxCommon_.get(), srvManager_.get(), dxcUtils_.Get(), dxcCompiler_.Get(), dxcIncludeHandler_.Get(), rootSignature_.Get() };
 }
@@ -70,6 +81,7 @@ void Framework::Finalize()
 	SceneManager::GetInstance()->Finalize();
 	ModelLoader::Finalize();
 	LightManger::GetInstance()->Finalize();
+	PostProcessManager::GetInstance()->Finalize();
 	sceneFactory_.reset();
 	imguiManager_->Finalize();
 	TextureManager::GetInstance()->Finalize();
@@ -93,6 +105,8 @@ void Framework::Update()
 	if (winApp_->ConsumeResize(newW, newH)) {
 		dxCommon_->ResizeSwapChain(newW, newH);
 	}
+
+	Time::Update();
 
 	// ImGui受付 → シーンマネージャの更新(切り替え + 実行中シーン) → 受付終了
 	imguiManager_->Begin();

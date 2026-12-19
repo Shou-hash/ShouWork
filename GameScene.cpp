@@ -7,7 +7,6 @@
 #include "Engine/Base/SceneManager.h"
 #include <algorithm>
 #include <cctype>
-#include <chrono>
 #include <cstring>
 #include <unordered_set>
 
@@ -338,7 +337,7 @@ void GameScene::Update() {
 	spriteUVTranslate.x = textureLeftTop.x / textureSize.x;
 	spriteUVTranslate.y = textureLeftTop.y / textureSize.y;
 	spriteMaterialData->uvTransform = MakeUVTransformMatrix(spriteUVScale, spriteUVRotate, spriteUVTranslate);
-	
+
 	if (particle_) {
 		particle_->SetMode(sceneMode_ == 6 ? 0 : sceneMode_);
 
@@ -455,147 +454,138 @@ void GameScene::Update() {
 			particle_->SetDesertModelCollider({ -10000.0f, -10000.0f }, 0.0f, false);
 			particle_->SetDesertMouseWorld({ 0.0f, -10000.0f, 0.0f }, false);
 		}
+	} // ← if (particle_) をここで閉じる
 
-		transform.rotate.x = sphereRotate[0] * (std::numbers::pi_v<float> / 180.0f);
-		transform.rotate.y = sphereRotate[1] * (std::numbers::pi_v<float> / 180.0f);
-		transform.rotate.z = sphereRotate[2] * (std::numbers::pi_v<float> / 180.0f);
+	transform.rotate.x = sphereRotate[0] * (std::numbers::pi_v<float> / 180.0f);
+	transform.rotate.y = sphereRotate[1] * (std::numbers::pi_v<float> / 180.0f);
+	transform.rotate.z = sphereRotate[2] * (std::numbers::pi_v<float> / 180.0f);
 
-		// 逆転置行列を求めるヘルパー（部分ピボット選択付き・90度回転時の破綻回避）
-		auto MakeInverseTranspose = [](const Matrix4x4& m) -> Matrix4x4 {
-			double a[4][8]{};
-			for (int i = 0; i < 4; ++i) {
-				for (int j = 0; j < 4; ++j) {
-					a[i][j] = static_cast<double>(m.m[i][j]);
-				}
-				a[i][4 + i] = 1.0;
+	// 逆転置行列を求めるヘルパー（部分ピボット選択付き・90度回転時の破綻回避）
+	auto MakeInverseTranspose = [](const Matrix4x4& m) -> Matrix4x4 {
+		double a[4][8]{};
+		for (int i = 0; i < 4; ++i) {
+			for (int j = 0; j < 4; ++j) {
+				a[i][j] = static_cast<double>(m.m[i][j]);
 			}
-			for (int i = 0; i < 4; ++i) {
-				int pivotRow = i;
-				double maxVal = std::abs(a[i][i]);
-				for (int r = i + 1; r < 4; ++r) {
-					double v = std::abs(a[r][i]);
-					if (v > maxVal) {
-						maxVal = v;
-						pivotRow = r;
-					}
+			a[i][4 + i] = 1.0;
+		}
+		for (int i = 0; i < 4; ++i) {
+			int pivotRow = i;
+			double maxVal = std::abs(a[i][i]);
+			for (int r = i + 1; r < 4; ++r) {
+				double v = std::abs(a[r][i]);
+				if (v > maxVal) {
+					maxVal = v;
+					pivotRow = r;
 				}
-				if (maxVal < 1e-12) {
-					return MakeIdentity4x4();
-				}
-				if (pivotRow != i) {
-					for (int j = 0; j < 8; ++j) {
-						std::swap(a[i][j], a[pivotRow][j]);
-					}
-				}
-				double pivot = a[i][i];
+			}
+			if (maxVal < 1e-12) {
+				return MakeIdentity4x4();
+			}
+			if (pivotRow != i) {
 				for (int j = 0; j < 8; ++j) {
-					a[i][j] /= pivot;
-				}
-				for (int k = 0; k < 4; ++k) {
-					if (k == i) continue;
-					double factor = a[k][i];
-					for (int j = 0; j < 8; ++j) {
-						a[k][j] -= factor * a[i][j];
-					}
+					std::swap(a[i][j], a[pivotRow][j]);
 				}
 			}
-			Matrix4x4 result{};
-			for (int r = 0; r < 4; ++r) {
-				for (int c = 0; c < 4; ++c) {
-					result.m[r][c] = static_cast<float>(a[c][4 + r]);
+			double pivot = a[i][i];
+			for (int j = 0; j < 8; ++j) {
+				a[i][j] /= pivot;
+			}
+			for (int k = 0; k < 4; ++k) {
+				if (k == i) continue;
+				double factor = a[k][i];
+				for (int j = 0; j < 8; ++j) {
+					a[k][j] -= factor * a[i][j];
 				}
 			}
-			return result;
-			};
-
-		Matrix4x4 worldMatrix = MakeAffineMatrix(transform.scale, transform.rotate, transform.translate);
-		Matrix4x4 worldViewProjectionMatrix = Multiply(worldMatrix, Multiply(viewMatrix, projectionMatrix));
-		wvpData->WVP = worldViewProjectionMatrix;
-		wvpData->World = worldMatrix;
-		wvpData->WorldInverseTranspose = MakeInverseTranspose(worldMatrix);
-
-		float length = std::sqrt(uiLightDirection[0] * uiLightDirection[0] +
-			uiLightDirection[1] * uiLightDirection[1] +
-			uiLightDirection[2] * uiLightDirection[2]);
-		if (length > 0.0f) {
-			directionalLightData->direction.x = uiLightDirection[0] / length;
-			directionalLightData->direction.y = uiLightDirection[1] / length;
-			directionalLightData->direction.z = uiLightDirection[2] / length;
 		}
-		else {
-			directionalLightData->direction = { 0.0f, -1.0f, 0.0f };
-		}
-
-		uvScale.x = uiUVScale[0];
-		uvScale.y = uiUVScale[1];
-		uvRotate.z = uiUVRotate * (std::numbers::pi_v<float> / 180.0f);
-		uvTranslate.x = uiUVTranslate[0];
-		uvTranslate.y = uiUVTranslate[1];
-		materialData->uvTransform = MakeUVTransformMatrix(uvScale, uvRotate, uvTranslate);
-
-		spriteUVScale.x = uiSpriteUVScale[0];
-		spriteUVScale.y = uiSpriteUVScale[1];
-		spriteUVRotate.z = uiSpriteUVRotate * (std::numbers::pi_v<float> / 180.0f);
-		spriteUVTranslate.x = uiSpriteUVTranslate[0];
-		spriteUVTranslate.y = uiSpriteUVTranslate[1];
-		spriteMaterialData->uvTransform = MakeUVTransformMatrix(spriteUVScale, spriteUVRotate, spriteUVTranslate);
-
-		spriteTransform.translate.x = uiSpritePosition[0];
-		spriteTransform.translate.y = uiSpritePosition[1];
-		spriteTransform.scale.x = uiSpriteSize[0];
-		spriteTransform.scale.y = uiSpriteSize[1];
-
-		Matrix4x4 spriteWorldMatrix = MakeAffineMatrix(spriteTransform.scale, spriteTransform.rotate, spriteTransform.translate);
-		Matrix4x4 sprite2DViewMatrix = MakeIdentity4x4();
-		Matrix4x4 sprite2DProjectionMatrix = MakeOrthographicMatrix(0.0f, 1280.0f, 0.0f, 720.0f, 0.0f, 100.0f);
-		spriteWvpData->WVP = Multiply(spriteWorldMatrix, Multiply(sprite2DViewMatrix, sprite2DProjectionMatrix));
-		spriteWvpData->World = spriteWorldMatrix;
-		spriteWvpData->WorldInverseTranspose = MakeInverseTranspose(spriteWorldMatrix);
-
-		Matrix4x4 sphereWorldMatrix = MakeAffineMatrix(sphereTransform.scale, sphereTransform.rotate, sphereTransform.translate);
-		sphereWvpData->WVP = Multiply(sphereWorldMatrix, Multiply(viewMatrix, projectionMatrix));
-		sphereWvpData->World = sphereWorldMatrix;
-		sphereWvpData->WorldInverseTranspose = MakeInverseTranspose(sphereWorldMatrix);
-
-		sphereUVScale.x = uiSphereUVScale[0];
-		sphereUVScale.y = uiSphereUVScale[1];
-		sphereUVRotate.z = uiSphereUVRotate * (std::numbers::pi_v<float> / 180.0f);
-		sphereUVTranslate.x = uiSphereUVTranslate[0];
-		sphereUVTranslate.y = uiSphereUVTranslate[1];
-		sphereMaterialData->uvTransform = MakeUVTransformMatrix(sphereUVScale, sphereUVRotate, sphereUVTranslate);
-
-		float animDeltaTime = 1.0f / 60.0f;
-		{
-			auto now = std::chrono::steady_clock::now();
-			if (hasLastUpdateTime_) {
-				animDeltaTime = std::chrono::duration<float>(now - lastUpdateTime_).count();
-				animDeltaTime = std::clamp(animDeltaTime, 0.0f, 0.1f);
+		Matrix4x4 result{};
+		for (int r = 0; r < 4; ++r) {
+			for (int c = 0; c < 4; ++c) {
+				result.m[r][c] = static_cast<float>(a[c][4 + r]);
 			}
-			lastUpdateTime_ = now;
-			hasLastUpdateTime_ = true;
 		}
+		return result;
+		};
 
-		std::unordered_set<Model*> updatedAnimModels;
-		for (auto& model : modelEntries) {
-			if (!model) { continue; }
-			if (updatedAnimModels.insert(model.get()).second) {
-				model->UpdateAnimation(animDeltaTime);
+	Matrix4x4 worldMatrix = MakeAffineMatrix(transform.scale, transform.rotate, transform.translate);
+	Matrix4x4 worldViewProjectionMatrix = Multiply(worldMatrix, Multiply(viewMatrix, projectionMatrix));
+	wvpData->WVP = worldViewProjectionMatrix;
+	wvpData->World = worldMatrix;
+	wvpData->WorldInverseTranspose = MakeInverseTranspose(worldMatrix);
+
+	float length = std::sqrt(uiLightDirection[0] * uiLightDirection[0] +
+		uiLightDirection[1] * uiLightDirection[1] +
+		uiLightDirection[2] * uiLightDirection[2]);
+	if (length > 0.0f) {
+		directionalLightData->direction.x = uiLightDirection[0] / length;
+		directionalLightData->direction.y = uiLightDirection[1] / length;
+		directionalLightData->direction.z = uiLightDirection[2] / length;
+	}
+	else {
+		directionalLightData->direction = { 0.0f, -1.0f, 0.0f };
+	}
+
+	uvScale.x = uiUVScale[0];
+	uvScale.y = uiUVScale[1];
+	uvRotate.z = uiUVRotate * (std::numbers::pi_v<float> / 180.0f);
+	uvTranslate.x = uiUVTranslate[0];
+	uvTranslate.y = uiUVTranslate[1];
+	materialData->uvTransform = MakeUVTransformMatrix(uvScale, uvRotate, uvTranslate);
+
+	spriteUVScale.x = uiSpriteUVScale[0];
+	spriteUVScale.y = uiSpriteUVScale[1];
+	spriteUVRotate.z = uiSpriteUVRotate * (std::numbers::pi_v<float> / 180.0f);
+	spriteUVTranslate.x = uiSpriteUVTranslate[0];
+	spriteUVTranslate.y = uiSpriteUVTranslate[1];
+	spriteMaterialData->uvTransform = MakeUVTransformMatrix(spriteUVScale, spriteUVRotate, spriteUVTranslate);
+
+	spriteTransform.translate.x = uiSpritePosition[0];
+	spriteTransform.translate.y = uiSpritePosition[1];
+	spriteTransform.scale.x = uiSpriteSize[0];
+	spriteTransform.scale.y = uiSpriteSize[1];
+
+	Matrix4x4 spriteWorldMatrix = MakeAffineMatrix(spriteTransform.scale, spriteTransform.rotate, spriteTransform.translate);
+	Matrix4x4 sprite2DViewMatrix = MakeIdentity4x4();
+	Matrix4x4 sprite2DProjectionMatrix = MakeOrthographicMatrix(0.0f, 1280.0f, 0.0f, 720.0f, 0.0f, 100.0f);
+	spriteWvpData->WVP = Multiply(spriteWorldMatrix, Multiply(sprite2DViewMatrix, sprite2DProjectionMatrix));
+	spriteWvpData->World = spriteWorldMatrix;
+	spriteWvpData->WorldInverseTranspose = MakeInverseTranspose(spriteWorldMatrix);
+
+	Matrix4x4 sphereWorldMatrix = MakeAffineMatrix(sphereTransform.scale, sphereTransform.rotate, sphereTransform.translate);
+	sphereWvpData->WVP = Multiply(sphereWorldMatrix, Multiply(viewMatrix, projectionMatrix));
+	sphereWvpData->World = sphereWorldMatrix;
+	sphereWvpData->WorldInverseTranspose = MakeInverseTranspose(sphereWorldMatrix);
+
+	sphereUVScale.x = uiSphereUVScale[0];
+	sphereUVScale.y = uiSphereUVScale[1];
+	sphereUVRotate.z = uiSphereUVRotate * (std::numbers::pi_v<float> / 180.0f);
+	sphereUVTranslate.x = uiSphereUVTranslate[0];
+	sphereUVTranslate.y = uiSphereUVTranslate[1];
+	sphereMaterialData->uvTransform = MakeUVTransformMatrix(sphereUVScale, sphereUVRotate, sphereUVTranslate);
+
+	float animDeltaTime = Time::GetDeltaTime();
+
+	std::unordered_set<Model*> updatedAnimModels;
+	for (auto& model : modelEntries) {
+		if (!model) { continue; }
+		if (updatedAnimModels.insert(model.get()).second) {
+			model->UpdateAnimation(animDeltaTime);
+		}
+		for (auto& inst : model->instances) {
+			if (inst.materialData) {
+				inst.uvScale.x = inst.uiUVScale[0];
+				inst.uvScale.y = inst.uiUVScale[1];
+				inst.uvRotate.z = inst.uiUVRotate * (std::numbers::pi_v<float> / 180.0f);
+				inst.uvTranslate.x = inst.uiUVTranslate[0];
+				inst.uvTranslate.y = inst.uiUVTranslate[1];
+				inst.materialData->uvTransform = MakeUVTransformMatrix(inst.uvScale, inst.uvRotate, inst.uvTranslate);
 			}
-			for (auto& inst : model->instances) {
-				if (inst.materialData) {
-					inst.uvScale.x = inst.uiUVScale[0];
-					inst.uvScale.y = inst.uiUVScale[1];
-					inst.uvRotate.z = inst.uiUVRotate * (std::numbers::pi_v<float> / 180.0f);
-					inst.uvTranslate.x = inst.uiUVTranslate[0];
-					inst.uvTranslate.y = inst.uiUVTranslate[1];
-					inst.materialData->uvTransform = MakeUVTransformMatrix(inst.uvScale, inst.uvRotate, inst.uvTranslate);
-				}
-				if (inst.wvpData) {
-					Matrix4x4 mWorld = MakeAffineMatrix(inst.transform.scale, inst.transform.rotate, inst.transform.translate);
-					inst.wvpData->WVP = Multiply(mWorld, Multiply(viewMatrix, projectionMatrix));
-					inst.wvpData->World = mWorld;
-					inst.wvpData->WorldInverseTranspose = MakeInverseTranspose(mWorld);
-				}
+			if (inst.wvpData) {
+				Matrix4x4 mWorld = MakeAffineMatrix(inst.transform.scale, inst.transform.rotate, inst.transform.translate);
+				inst.wvpData->WVP = Multiply(mWorld, Multiply(viewMatrix, projectionMatrix));
+				inst.wvpData->World = mWorld;
+				inst.wvpData->WorldInverseTranspose = MakeInverseTranspose(mWorld);
 			}
 		}
 	}
@@ -661,6 +651,20 @@ void GameScene::DrawToolbarPanel() {
 		if (ImGui::Button("Reset Layout")) {
 			resetDockLayout_ = true;
 		}
+
+		ImGui::SameLine();
+		bool paused = Time::IsPaused();
+		if (ImGui::Button(paused ? "Resume" : "Pause", ImVec2(68, 24))) {
+			Time::SetPaused(!paused);
+		}
+		ImGui::SameLine();
+		float timeScale = Time::GetTimeScale();
+		ImGui::SetNextItemWidth(90.0f);
+		if (ImGui::SliderFloat("Speed", &timeScale, 0.0f, 3.0f, "%.2fx")) {
+			Time::SetTimeScale(timeScale);
+		}
+		ImGui::SameLine();
+		ImGui::Text("FPS: %.1f", Time::GetFPS());
 	}
 	ImGui::End();
 #endif
@@ -766,6 +770,9 @@ void GameScene::DrawHierarchyPanel() {
 		}
 		if (ImGui::Selectable("Particle System", selectedTarget_ == InspectorTarget::Particle)) {
 			selectedTarget_ = InspectorTarget::Particle;
+		}
+		if (ImGui::Selectable("Post Process", selectedTarget_ == InspectorTarget::PostProcess)) {
+			selectedTarget_ = InspectorTarget::PostProcess;
 		}
 		if (ImGui::Selectable("Audio (Sound)", selectedTarget_ == InspectorTarget::Sound)) {
 			selectedTarget_ = InspectorTarget::Sound;
@@ -1066,6 +1073,10 @@ void GameScene::DrawInspectorPanel() {
 		if (showParticles && particle_) {
 			particle_->DrawImGui();
 		}
+		break;
+
+	case InspectorTarget::PostProcess:
+		PostProcessManager::GetInstance()->DrawImGui();
 		break;
 
 	case InspectorTarget::Sound:

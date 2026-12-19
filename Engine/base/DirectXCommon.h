@@ -75,8 +75,17 @@ public:
 	uint32_t& GetSrvIndexCounter() { return srvIndexCounter_; }
 	size_t GetSwapChainResourcesNum() const { return _countof(swapChainResources_); }
 
-	// Sceneビュー表示用 SRV ハンドル取得
-	D3D12_GPU_DESCRIPTOR_HANDLE GetSceneSrvHandle() const { return sceneSrvHandleGPU_; }
+	// Sceneビュー表示用 SRV ハンドル取得（ポストプロセス出力が設定されていればそちらを返す）
+	D3D12_GPU_DESCRIPTOR_HANDLE GetSceneSrvHandle() const {
+		return (sceneDisplaySrvHandleGPU_.ptr != 0) ? sceneDisplaySrvHandleGPU_ : sceneSrvHandleGPU_;
+	}
+	// ポストプロセス入力用の生シーン SRV ハンドル取得
+	D3D12_GPU_DESCRIPTOR_HANDLE GetSceneRawSrvHandle() const { return sceneSrvHandleGPU_; }
+	// Sceneビューに表示する最終 SRV ハンドルを設定
+	void SetSceneDisplaySrvHandle(D3D12_GPU_DESCRIPTOR_HANDLE handle) { sceneDisplaySrvHandleGPU_ = handle; }
+
+	uint32_t GetBackBufferWidth() const { return backBufferWidth_; }
+	uint32_t GetBackBufferHeight() const { return backBufferHeight_; }
 
 	// ウィンドウサイズ変更時のスワップチェーン＆深度バッファ再生成
 	void ResizeSwapChain(uint32_t width, uint32_t height);
@@ -128,4 +137,6 @@ private:
 
 	uint32_t backBufferWidth_ = WinApp::kWindowWidth;
 	uint32_t backBufferHeight_ = WinApp::kWindowHeight;
+
+	D3D12_GPU_DESCRIPTOR_HANDLE sceneDisplaySrvHandleGPU_{};
 };

@@ -31,6 +31,13 @@ void MyGame::Draw()
 	dxCommon_->PostDrawScene();
 
 	// ---------------------------------------------------------
+	// 1.5. ポストプロセスパス（Bloom / ACES / Vignette / 色調補正）
+	// ---------------------------------------------------------
+	PostProcessManager::GetInstance()->ExecuteToOffscreen(
+		dxCommon_->GetCommandList(),
+		dxCommon_->GetSceneRawSrvHandle());
+
+	// ---------------------------------------------------------
 	// 2. バックバッファ描画パス（メインウィンドウのImGui描画を記録）
 	// ---------------------------------------------------------
 	dxCommon_->PreDraw();
@@ -46,11 +53,24 @@ void MyGame::Draw()
 	// ---------------------------------------------------------
 	imguiManager_->DrawPlatformWindows();
 #else
-	// Releaseビルド（ImGuiなし）：バックバッファへ直接シーンを描画する
-	dxCommon_->PreDraw();
+	// Releaseビルド（ImGuiなし）：オフスクリーン描画 → Bloom準備 → バックバッファへ最終合成
+	dxCommon_->PreDrawScene();
 	srvManager_->PreDraw();
 	dxCommon_->GetCommandList()->SetGraphicsRootSignature(rootSignature_.Get());
 	SceneManager::GetInstance()->Draw();
+	dxCommon_->PostDrawScene();
+
+	PostProcessManager::GetInstance()->PrepareBloom(
+		dxCommon_->GetCommandList(),
+		dxCommon_->GetSceneRawSrvHandle());
+
+	dxCommon_->PreDraw();
+	srvManager_->PreDraw();
+	PostProcessManager::GetInstance()->ExecuteToCurrentRenderTarget(
+		dxCommon_->GetCommandList(),
+		dxCommon_->GetSceneRawSrvHandle(),
+		dxCommon_->GetBackBufferWidth(),
+		dxCommon_->GetBackBufferHeight());
 	dxCommon_->PostDraw();
 #endif
 }

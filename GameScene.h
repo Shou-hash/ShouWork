@@ -4,7 +4,6 @@
 #include "Engine/base/SrvManager.h"
 #include "Engine/2d/ContentBrowserPanel.h"
 #include "Engine/2d/ImGuiManager.h"
-#include <chrono>
 
 class WinApp;
 
@@ -52,6 +51,7 @@ private:
 		PointLight,
 		SpotLight,
 		Particle,
+		PostProcess,
 		Sound
 	};
 
@@ -189,8 +189,4 @@ private:
 
 	// 非スキニング描画（CentralPlane / Sphere / Sprite / 背景）用の共通ダミー SkinningBuffer (useSkinning = 0)
 	Microsoft::WRL::ComPtr<ID3D12Resource> defaultSkinningResource_;
-
-	// アニメーション更新用 deltaTime 計測
-	std::chrono::steady_clock::time_point lastUpdateTime_{};
-	bool hasLastUpdateTime_ = false;
 };
