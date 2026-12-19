@@ -4,6 +4,8 @@
 #include "Engine/base/SrvManager.h"
 #include "Engine/2d/ContentBrowserPanel.h"
 #include "Engine/2d/ImGuiManager.h"
+#include "Engine/2d/Sprite.h"
+#include "Engine/3d/Camera.h"
 
 class WinApp;
 
@@ -55,19 +57,15 @@ private:
 		Sound
 	};
 
+	Camera camera_;
+
 	// SrvManager 保持用ポインタ
 	SrvManager* srvManager_ = nullptr;
 
 	// 共通 RootSignature 保持用ポインタ
 	ID3D12RootSignature* rootSignature_ = nullptr;
 
-	// Inputクラスのポインタを管理
-	std::unique_ptr<Input> input_ = nullptr;
-
-	std::unique_ptr<DirectInput> gamePad;
-
 	DebugCamera debugCamera;
-	Sound* soundManager = nullptr;
 	Sound::SoundData soundData;
 	bool isDebugCamera = false;
 
@@ -101,10 +99,9 @@ private:
 	bool useMonsterBall = true;
 
 	// スプライト
-	Microsoft::WRL::ComPtr<ID3D12Resource> spriteMaterialResource;
-	Material* spriteMaterialData = nullptr;
-	Microsoft::WRL::ComPtr<ID3D12Resource> spriteWvpResource;
-	TransformationMatrix* spriteWvpData = nullptr;
+	std::unique_ptr<Sprite> sprite_ = nullptr;
+	Vector4 spriteColor_ = { 1.0f, 1.0f, 1.0f, 1.0f };
+	int32_t spriteLighting_ = 0;
 	struct Transform spriteTransform = { { 300.0f, 300.0f, 1.0f }, { 0.0f, 0.0f, 0.0f }, { 100.0f, 100.0f, 0.0f } };
 	Vector3 spriteUVScale = { 1.0f, 1.0f, 1.0f };
 	Vector3 spriteUVRotate = { 0.0f, 0.0f, 0.0f };

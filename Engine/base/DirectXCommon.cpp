@@ -1,6 +1,7 @@
 #include "Engine/Base/DirectXCommon.h"
 #include "Engine/Base/WinApp.h"
 #include "Engine/Base/SrvManager.h"
+#include "Engine/2d/DebugConsole.h"
 
 #include <assimp/Importer.hpp>
 #include <assimp/scene.h>
@@ -30,11 +31,17 @@ void Log(std::ostream& os, const std::string& message)
 {
 	os << message << std::endl;
 	OutputDebugStringA(message.c_str());
+	if (auto* console = DebugConsole::GetInstance()) {
+		console->AddLogAutoLevel(message, false);
+	}
 }
 
 void Log(const std::string& message)
 {
 	OutputDebugStringA(message.c_str());
+	if (auto* console = DebugConsole::GetInstance()) {
+		console->AddLogAutoLevel(message, false);
+	}
 }
 
 Microsoft::WRL::ComPtr<IDxcBlob> CompileShader(
@@ -48,7 +55,10 @@ Microsoft::WRL::ComPtr<IDxcBlob> CompileShader(
 
 	Microsoft::WRL::ComPtr<IDxcBlobEncoding> shaderSource;
 	HRESULT hr = dxcUtils->LoadFile(filePath.c_str(), nullptr, &shaderSource);
-	assert(SUCCEEDED(hr));
+	if (FAILED(hr)) {
+		Log(ConvertString(std::format(L"Failed LoadFile, path:{}, hr:0x{:08X}\n", filePath, static_cast<uint32_t>(hr))));
+		assert(SUCCEEDED(hr));
+	}
 
 	Microsoft::WRL::ComPtr<IDxcBlob> shaderSourceBlob;
 	shaderSourceBlob = shaderSource;

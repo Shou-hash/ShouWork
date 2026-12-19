@@ -4,6 +4,10 @@
 #include "Engine/2d/ImGuiManager.h"
 #include <functional>
 
+class Input;
+class DirectInput;
+class Sound;
+
 // シーンが使うエンジン層の機能(Frameworkが所有するものを借りる)
 struct SceneContext {
 	WinApp* winApp = nullptr;
@@ -13,6 +17,9 @@ struct SceneContext {
 	IDxcCompiler3* dxcCompiler = nullptr;
 	IDxcIncludeHandler* dxcIncludeHandler = nullptr;
 	ID3D12RootSignature* rootSignature = nullptr;
+	Input* input = nullptr;
+	DirectInput* gamePad = nullptr;
+	Sound* sound = nullptr;
 };
 
 // 全シーン共通の Scene ビューポート状態（マウス座標変換・ロード演出描画に利用）

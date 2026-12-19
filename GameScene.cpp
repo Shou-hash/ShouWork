@@ -5,55 +5,55 @@
 #include "Engine/2d/TextureManager.h"
 #include "Engine/Base/SrvManager.h"
 #include "Engine/Base/SceneManager.h"
+#include "Engine/3d/DebugDraw.h"
+#include "Engine/2d/DebugConsole.h"
 #include <algorithm>
 #include <cctype>
 #include <cstring>
 #include <unordered_set>
 
 void GameScene::Finalize() {
-	if (soundManager) {
-		soundManager->SoundUnload(&soundData);
+	if (ctx_.sound) {
+		ctx_.sound->SoundUnload(&soundData);
 	}
 	if (srvManager_ && whiteSrvIndex_ != UINT32_MAX) {
 		srvManager_->Free(whiteSrvIndex_);
 		whiteSrvIndex_ = UINT32_MAX;
 	}
 	particle_.reset();
-	gamePad.reset();
+	sprite_.reset();
+	Sprite::StaticFinalize();
 }
 
 void GameScene::Initialize() {
 	ID3D12Device* device = ctx_.dxCommon->GetDevice();
 	ID3D12GraphicsCommandList* commandList = ctx_.dxCommon->GetCommandList();
-	WinApp* winApp = ctx_.winApp;
 	SrvManager* srvManager = ctx_.srvManager;
 	IDxcUtils* dxcUtils = ctx_.dxcUtils;
 	IDxcCompiler3* dxcCompiler = ctx_.dxcCompiler;
 	IDxcIncludeHandler* dxcIncludeHandler = ctx_.dxcIncludeHandler;
 	ID3D12RootSignature* rootSignature = ctx_.rootSignature;
 
+	if (ctx_.sound) {
+		soundData = ctx_.sound->SoundLoadWave("Resources/fanfare.wav");
+		ctx_.sound->SoundPlayWave(soundData);
+	}
+
 	contentBrowser_.Initialize("Resources");
 
 	srvManager_ = srvManager;
 	rootSignature_ = rootSignature;
 
-	soundManager = Sound::GetInstance();
-	soundManager->Initialize();
-	soundData = soundManager->SoundLoadWave("Resources/fanfare.wav");
-	soundManager->SoundPlayWave(soundData);
-
-	input_ = std::make_unique<Input>();
-	input_->Initialize(winApp->GetHInstance(), winApp->GetHwnd());
-	input_->Update();
-
 	// 初期カメラ行列を確定させるため1回Updateを呼ぶ
+	camera_.Initialize();
 	debugCamera.Initialize();
-	debugCamera.Update(input_.get());
-	viewMatrix = debugCamera.GetViewMatrix();
-	projectionMatrix = debugCamera.GetProjectionMatrix();
+	if (ctx_.input) {
+		debugCamera.Update(ctx_.input);
+	}
+	viewMatrix = camera_.GetViewMatrix();
+	projectionMatrix = camera_.GetProjectionMatrix();
 
-	gamePad = std::make_unique<DirectInput>();
-	gamePad->Initialize();
+	DebugConsole::LogInfo("GameScene initialized.");
 
 	InitializeResources(device, commandList);
 	InitializeSphere(device);
@@ -127,14 +127,14 @@ void GameScene::InitializeResources(ID3D12Device* device, ID3D12GraphicsCommandL
 		? textureSrvHandleGPU3
 		: modelEntries[0]->instances[0].defaultSrvGpuHandle;
 
-	spriteMaterialResource = CreateBufferResource(device, sizeof(Material));
-	spriteMaterialResource->Map(0, nullptr, reinterpret_cast<void**>(&spriteMaterialData));
-	spriteMaterialData->color = Vector4(1.0f, 1.0f, 1.0f, 1.0f);
-	spriteMaterialData->enableLighting = 0;
-	spriteMaterialData->uvTransform = MakeIdentity4x4();
-
-	spriteWvpResource = CreateBufferResource(device, sizeof(TransformationMatrix));
-	spriteWvpResource->Map(0, nullptr, reinterpret_cast<void**>(&spriteWvpData));
+	Sprite::StaticInitialize(device, rootSignature_);
+	sprite_ = Sprite::Create(
+		textureSrvHandleGPU3,
+		{ uiSpritePosition[0], uiSpritePosition[1] },
+		{ uiSpriteSize[0], uiSpriteSize[1] });
+	sprite_->SetAnchorPoint({ 0.5f, 0.5f });
+	sprite_->SetColor(spriteColor_);
+	sprite_->SetEnableLighting(spriteLighting_);
 }
 
 void GameScene::InitializeSphere(ID3D12Device* device) {
@@ -234,12 +234,17 @@ void GameScene::SaveGameData(const std::string& filePath) {
 	std::ofstream file(filePath);
 	if (file.is_open()) {
 		file << j.dump(4);
+		DebugConsole::LogInfo("Saved scene data: " + filePath);
+	}
+	else {
+		DebugConsole::LogError("Failed to save scene data: " + filePath);
 	}
 }
 
 void GameScene::LoadGameData(const std::string& filePath) {
 	std::ifstream file(filePath);
 	if (!file.is_open()) {
+		DebugConsole::LogWarning("Save file not found: " + filePath);
 		return;
 	}
 
@@ -282,61 +287,59 @@ void GameScene::LoadGameData(const std::string& filePath) {
 		if (j.contains("lightColor")) { auto col = j["lightColor"].get<Vector4>(); directionalLightData->color = { col.x, col.y, col.z, col.w }; }
 		if (j.contains("lightIntensity")) directionalLightData->intensity = j["lightIntensity"].get<float>();
 	}
+
+	DebugConsole::LogInfo("Loaded scene data: " + filePath);
 }
 
 void GameScene::Update() {
-	input_->Update();
 
 	bool blockGameKeyboard = false;
 #ifdef USE_IMGUI
 	const ImGuiIO& io = ImGui::GetIO();
-	// DockSpace環境では io.WantCaptureKeyboard が常時 true になるため、
-	// 文字入力中・ウィジェットドラッグ中・ポップアップ表示中のみブロックする
 	blockGameKeyboard =
 		io.WantTextInput ||
 		ImGui::IsAnyItemActive() ||
 		ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId);
 #endif
 
-	if (!blockGameKeyboard) {
-		// 演出モード切替(1~7キー)
+	if (!blockGameKeyboard && ctx_.input) {
 		for (int i = 0; i < 7; ++i) {
-			if (input_->TriggerKey(static_cast<uint8_t>(DIK_1 + i))) {
+			if (ctx_.input->TriggerKey(static_cast<uint8_t>(DIK_1 + i))) {
 				sceneMode_ = i;
 			}
 		}
-		if (input_->TriggerKey(DIK_S)) {
+		if (ctx_.input->TriggerKey(DIK_S)) {
 			SaveGameData();
 		}
-		if (input_->TriggerKey(DIK_L)) {
+		if (ctx_.input->TriggerKey(DIK_L)) {
 			LoadGameData();
 		}
-		if (input_->TriggerKey(DIK_ESCAPE)) {
+		if (ctx_.input->TriggerKey(DIK_ESCAPE)) {
 			SceneManager::GetInstance()->ChangeScene("TITLE");
 		}
-		if (input_->TriggerKey(DIK_TAB)) {
+		if (ctx_.input->TriggerKey(DIK_TAB)) {
 			isDebugCamera = !isDebugCamera;
 		}
 	}
 
-	if (isDebugCamera && !blockGameKeyboard) {
-		debugCamera.Update(input_.get());
+	if (isDebugCamera) {
+		if (!blockGameKeyboard && ctx_.input) {
+			debugCamera.Update(ctx_.input);
+		}
 		viewMatrix = debugCamera.GetViewMatrix();
 		projectionMatrix = debugCamera.GetProjectionMatrix();
 	}
+	else {
+		camera_.Update();
+		viewMatrix = camera_.GetViewMatrix();
+		projectionMatrix = camera_.GetProjectionMatrix();
+	}
 
-	if (gamePad) {
-		gamePad->Update();
-		Vector2 lStick = gamePad->GetLeftStick();
+	if (ctx_.gamePad) {
+		Vector2 lStick = ctx_.gamePad->GetLeftStick();
 		transform.translate.x += lStick.x * 0.1f;
 		transform.translate.y += lStick.y * 0.1f;
 	}
-
-	spriteUVScale.x = textureCutSize.x / textureSize.x;
-	spriteUVScale.y = textureCutSize.y / textureSize.y;
-	spriteUVTranslate.x = textureLeftTop.x / textureSize.x;
-	spriteUVTranslate.y = textureLeftTop.y / textureSize.y;
-	spriteMaterialData->uvTransform = MakeUVTransformMatrix(spriteUVScale, spriteUVRotate, spriteUVTranslate);
 
 	if (particle_) {
 		particle_->SetMode(sceneMode_ == 6 ? 0 : sceneMode_);
@@ -347,10 +350,15 @@ void GameScene::Update() {
 			particle_->SetColliderSphere(sphereTransform.translate, maxScale);
 		}
 
-		float mx = 0.0f, my = 0.0f;
-		input_->GetMousePos(mx, my);
-		bool mouseDown = input_->PushMouseLeft();
-		bool spaceDown = !blockGameKeyboard && input_->PushKey(DIK_SPACE);
+		float mx = -10000.0f, my = -10000.0f;
+		bool mouseDown = false;
+		bool spaceDown = false;
+		if (ctx_.input) {
+			ctx_.input->GetMousePos(mx, my);
+			mouseDown = ctx_.input->PushMouseLeft();
+			spaceDown = !blockGameKeyboard && ctx_.input->PushKey(DIK_SPACE);
+		}
+
 #ifdef USE_IMGUI
 		if (sceneViewport_.isHovered && sceneViewport_.imageSize[0] > 1.0f && sceneViewport_.imageSize[1] > 1.0f) {
 			ImVec2 imguiMouse = ImGui::GetMousePos();
@@ -533,24 +541,36 @@ void GameScene::Update() {
 	uvTranslate.y = uiUVTranslate[1];
 	materialData->uvTransform = MakeUVTransformMatrix(uvScale, uvRotate, uvTranslate);
 
-	spriteUVScale.x = uiSpriteUVScale[0];
-	spriteUVScale.y = uiSpriteUVScale[1];
-	spriteUVRotate.z = uiSpriteUVRotate * (std::numbers::pi_v<float> / 180.0f);
-	spriteUVTranslate.x = uiSpriteUVTranslate[0];
-	spriteUVTranslate.y = uiSpriteUVTranslate[1];
-	spriteMaterialData->uvTransform = MakeUVTransformMatrix(spriteUVScale, spriteUVRotate, spriteUVTranslate);
-
 	spriteTransform.translate.x = uiSpritePosition[0];
 	spriteTransform.translate.y = uiSpritePosition[1];
 	spriteTransform.scale.x = uiSpriteSize[0];
 	spriteTransform.scale.y = uiSpriteSize[1];
 
-	Matrix4x4 spriteWorldMatrix = MakeAffineMatrix(spriteTransform.scale, spriteTransform.rotate, spriteTransform.translate);
-	Matrix4x4 sprite2DViewMatrix = MakeIdentity4x4();
-	Matrix4x4 sprite2DProjectionMatrix = MakeOrthographicMatrix(0.0f, 1280.0f, 0.0f, 720.0f, 0.0f, 100.0f);
-	spriteWvpData->WVP = Multiply(spriteWorldMatrix, Multiply(sprite2DViewMatrix, sprite2DProjectionMatrix));
-	spriteWvpData->World = spriteWorldMatrix;
-	spriteWvpData->WorldInverseTranspose = MakeInverseTranspose(spriteWorldMatrix);
+	if (sprite_) {
+		D3D12_GPU_DESCRIPTOR_HANDLE currentSpriteTextureHandle = textureSrvHandleGPU3;
+		if (spriteTextureIndex == 1) {
+			currentSpriteTextureHandle = textureSrvHandleGPU2;
+		}
+		else if (spriteTextureIndex == 2) {
+			currentSpriteTextureHandle = textureSrvHandleGPU1;
+		}
+		if (customSpriteTexture_.ptr != 0) {
+			currentSpriteTextureHandle = customSpriteTexture_;
+		}
+
+		sprite_->SetVisible(showSprite);
+		sprite_->SetBlendMode(spriteBlendMode_);
+		sprite_->SetTextureHandle(currentSpriteTextureHandle);
+		sprite_->SetPosition({ uiSpritePosition[0], uiSpritePosition[1] });
+		sprite_->SetSize({ uiSpriteSize[0], uiSpriteSize[1] });
+		sprite_->SetColor(spriteColor_);
+		sprite_->SetEnableLighting(spriteLighting_);
+		sprite_->SetUVTransform(
+			{ uiSpriteUVScale[0], uiSpriteUVScale[1] },
+			uiSpriteUVRotate * (std::numbers::pi_v<float> / 180.0f),
+			{ uiSpriteUVTranslate[0], uiSpriteUVTranslate[1] });
+		sprite_->Update();
+	}
 
 	Matrix4x4 sphereWorldMatrix = MakeAffineMatrix(sphereTransform.scale, sphereTransform.rotate, sphereTransform.translate);
 	sphereWvpData->WVP = Multiply(sphereWorldMatrix, Multiply(viewMatrix, projectionMatrix));
@@ -604,6 +624,9 @@ void GameScene::OnDrawWindowMenu() {
 	ImGui::MenuItem("Hierarchy", nullptr, &showHierarchy_);
 	ImGui::MenuItem("Inspector", nullptr, &showInspector_);
 	ImGui::MenuItem("Content Browser", nullptr, &showContentBrowser_);
+	if (auto* console = DebugConsole::GetInstance()) {
+		ImGui::MenuItem("Console", nullptr, console->GetOpenPtr());
+	}
 #endif
 }
 
@@ -613,6 +636,9 @@ void GameScene::OnDrawEditorPanels() {
 	DrawHierarchyPanel();
 	DrawInspectorPanel();
 	contentBrowser_.Draw(&showContentBrowser_);
+	if (auto* console = DebugConsole::GetInstance()) {
+		console->Draw();
+	}
 #endif
 }
 
@@ -1028,10 +1054,10 @@ void GameScene::DrawInspectorPanel() {
 				spriteBlendMode_ = static_cast<BlendMode>(blendIdx);
 			}
 			if (ImGui::CollapsingHeader("Material & Lighting", ImGuiTreeNodeFlags_DefaultOpen)) {
-				ImGui::ColorEdit4("Color", &spriteMaterialData->color.x);
-				int spriteLighting = spriteMaterialData->enableLighting;
+				ImGui::ColorEdit4("Color", &spriteColor_.x);
+				int spriteLighting = spriteLighting_;
 				if (ImGui::Combo("Lighting Mode", &spriteLighting, lightingTypes3, IM_ARRAYSIZE(lightingTypes3))) {
-					spriteMaterialData->enableLighting = spriteLighting;
+					spriteLighting_ = spriteLighting;
 				}
 			}
 			if (ImGui::CollapsingHeader("Screen Position & Size", ImGuiTreeNodeFlags_DefaultOpen)) {
@@ -1063,7 +1089,7 @@ void GameScene::DrawInspectorPanel() {
 	case InspectorTarget::PointLight:
 		LightManger::GetInstance()->DrawPointLightImGui();
 		break;
-	
+
 	case InspectorTarget::SpotLight:
 		LightManger::GetInstance()->DrawSpotLightImGui();
 		break;
@@ -1083,7 +1109,10 @@ void GameScene::DrawInspectorPanel() {
 		ImGui::Text("Audio Control");
 		ImGui::Separator();
 		if (ImGui::Button("Play Fanfare", ImVec2(140, 32))) {
-			soundManager->SoundPlayWave(soundData);
+			if (ctx_.sound) {
+				ctx_.sound->SoundPlayWave(soundData);
+				DebugConsole::LogInfo("Play Fanfare triggered.");
+			}
 		}
 		break;
 	}
@@ -1100,7 +1129,8 @@ void GameScene::Draw() {
 		particle_->Update(commandList, viewMatrix, projectionMatrix);
 	}
 
-	LightManger::GetInstance()->SetCameraPosition(debugCamera.GetTranslation());
+	const Vector3 activeCameraPos = isDebugCamera ? debugCamera.GetTranslation() : camera_.GetTranslate();
+	LightManger::GetInstance()->SetCameraPosition(activeCameraPos);
 
 	// モード1~6: 専用演出モード
 	if (sceneMode_ != 0) {
@@ -1156,7 +1186,8 @@ void GameScene::Draw() {
 
 	if (showSphere) {
 		BlendManager::GetInstance()->SetPipelineState(commandList, sphereBlendMode_);
-		LightManger::GetInstance()->SetCameraPosition(debugCamera.GetTranslation());
+		const Vector3 activeCameraPos = isDebugCamera ? debugCamera.GetTranslation() : camera_.GetTranslate();
+		LightManger::GetInstance()->SetCameraPosition(activeCameraPos);
 		LightManger::GetInstance()->Bind(commandList);
 
 		D3D12_GPU_DESCRIPTOR_HANDLE currentSphereTextureHandle = textureSrvHandleGPU3;
@@ -1185,30 +1216,18 @@ void GameScene::Draw() {
 		commandList->SetGraphicsRootSignature(rootSignature_);
 	}
 
-	if (showSprite && planeModel && !planeModel->instances.empty()) {
-		BlendManager::GetInstance()->SetPipelineState(commandList, spriteBlendMode_);
-
-		auto& inst = planeModel->instances[0];
-		D3D12_GPU_DESCRIPTOR_HANDLE currentSpriteTextureHandle = textureSrvHandleGPU3;
-		if (spriteTextureIndex == 1) {
-			currentSpriteTextureHandle = textureSrvHandleGPU2;
-		}
-		else if (spriteTextureIndex == 2) {
-			currentSpriteTextureHandle = textureSrvHandleGPU1;
-		}
-		if (customSpriteTexture_.ptr != 0) {
-			currentSpriteTextureHandle = customSpriteTexture_;
-		}
-
-		LightManger::GetInstance()->Bind(commandList);
-		commandList->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-		commandList->SetGraphicsRootConstantBufferView(0, spriteMaterialResource->GetGPUVirtualAddress());
-		commandList->SetGraphicsRootConstantBufferView(1, directionalLightResource->GetGPUVirtualAddress());
-		commandList->SetGraphicsRootConstantBufferView(2, spriteWvpResource->GetGPUVirtualAddress());
-		commandList->SetGraphicsRootDescriptorTable(3, currentSpriteTextureHandle);
-		commandList->SetGraphicsRootConstantBufferView(7, defaultSkinningResource_->GetGPUVirtualAddress());
-		commandList->IASetVertexBuffers(0, 1, &inst.vertexBufferView);
-		commandList->DrawInstanced(inst.vertexCount, 1, 0, 0);
+	// 3Dデバッグ描画（グリッド・XYZ軸・球体ワイヤーフレーム） ▼▼▼
+	DebugDraw::GetInstance()->DrawGrid(10.0f, 1.0f);
+	DebugDraw::GetInstance()->DrawAxis({ 0.0f, 0.01f, 0.0f }, 2.0f);
+	if (showSphere) {
+		float maxScale = std::max({ sphereTransform.scale.x, sphereTransform.scale.y, sphereTransform.scale.z });
+		DebugDraw::GetInstance()->DrawSphere(sphereTransform.translate, maxScale);
+	}
+	DebugDraw::GetInstance()->Render(commandList, viewMatrix, projectionMatrix, rootSignature_);
+	
+	if (sprite_) {
+		Sprite::PreDraw(commandList);
+		sprite_->Draw(commandList);
 	}
 }
 

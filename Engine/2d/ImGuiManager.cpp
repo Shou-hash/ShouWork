@@ -218,6 +218,7 @@ void ImGuiManager::BeginEditorDockSpace(
 			ImGui::DockBuilderDockWindow("Hierarchy", dockLeft);
 			ImGui::DockBuilderDockWindow("Inspector", dockRight);
 			ImGui::DockBuilderDockWindow("Content Browser", dockBottom);
+			ImGui::DockBuilderDockWindow("Console", dockBottom); // 追加
 			ImGui::DockBuilderDockWindow("Scene", dockMain);
 			ImGui::DockBuilderDockWindow("Dear ImGui Demo", dockMain);
 		}
@@ -231,6 +232,7 @@ void ImGuiManager::BeginEditorDockSpace(
 			ImGui::DockBuilderDockWindow("Inspector", dockRight);
 			ImGui::DockBuilderDockWindow("Hierarchy", dockRight);
 			ImGui::DockBuilderDockWindow("Content Browser", dockBottom);
+			ImGui::DockBuilderDockWindow("Console", dockBottom); // 追加
 			ImGui::DockBuilderDockWindow("Dear ImGui Demo", dockBottom);
 		}
 		else { // FocusScene
@@ -240,6 +242,7 @@ void ImGuiManager::BeginEditorDockSpace(
 			ImGui::DockBuilderDockWindow("Hierarchy", dockRight);
 			ImGui::DockBuilderDockWindow("Inspector", dockRight);
 			ImGui::DockBuilderDockWindow("Content Browser", dockRight);
+			ImGui::DockBuilderDockWindow("Console", dockRight); // 追加
 			ImGui::DockBuilderDockWindow("Dear ImGui Demo", dockRight);
 		}
 

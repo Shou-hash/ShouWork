@@ -35,6 +35,10 @@ protected:
 	std::unique_ptr<DirectXCommon> dxCommon_;
 	std::unique_ptr<SrvManager> srvManager_;
 	std::unique_ptr<ImGuiManager> imguiManager_;
+	std::unique_ptr<Input> input_ = nullptr;
+	std::unique_ptr<DirectInput> gamePad_ = nullptr;
+	
+	Sound* sound_ = nullptr;
 
 	Microsoft::WRL::ComPtr<IDxcUtils> dxcUtils_;
 	Microsoft::WRL::ComPtr<IDxcCompiler3> dxcCompiler_;

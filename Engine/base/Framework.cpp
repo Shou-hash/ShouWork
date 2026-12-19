@@ -1,5 +1,7 @@
 #include "Engine/Base/Framework.h"
 #include "Engine/Base/SceneManager.h"
+#include "Engine/3d/DebugDraw.h"
+#include "Engine/2d/DebugConsole.h"
 
 void Framework::Initialize()
 {
@@ -65,8 +67,37 @@ void Framework::Initialize()
 	);
 	dxCommon_->SetSceneDisplaySrvHandle(PostProcessManager::GetInstance()->GetOutputSrvHandle());
 
+	DebugDraw::GetInstance()->Initialize(
+		dxCommon_.get(),
+		dxcUtils_.Get(),
+		dxcCompiler_.Get(),
+		dxcIncludeHandler_.Get()
+	);
+
+	input_ = std::make_unique<Input>();
+	input_->Initialize(winApp_->GetHInstance(), winApp_->GetHwnd());
+
+	gamePad_ = std::make_unique<DirectInput>();
+	gamePad_->Initialize();
+
+	sound_ = Sound::GetInstance();
+	sound_->Initialize();
+
 	// シーンへ渡すエンジン層の機能
-	sceneContext_ = { winApp_.get(), dxCommon_.get(), srvManager_.get(), dxcUtils_.Get(), dxcCompiler_.Get(), dxcIncludeHandler_.Get(), rootSignature_.Get() };
+	sceneContext_ =
+	{
+		winApp_.get(), dxCommon_.get(),
+		srvManager_.get(), dxcUtils_.Get(),
+		dxcCompiler_.Get(), dxcIncludeHandler_.Get(),
+		rootSignature_.Get()
+	};
+
+	// その後に Input / GamePad / Sound を代入する
+	sceneContext_.input = input_.get();
+	sceneContext_.gamePad = gamePad_.get();
+	sceneContext_.sound = sound_;
+
+	DebugConsole::LogInfo("Framework initialized (Input / GamePad / Sound ready).");
 }
 
 void Framework::Finalize()
@@ -82,6 +113,7 @@ void Framework::Finalize()
 	ModelLoader::Finalize();
 	LightManger::GetInstance()->Finalize();
 	PostProcessManager::GetInstance()->Finalize();
+	DebugDraw::GetInstance()->Finalize();
 	sceneFactory_.reset();
 	imguiManager_->Finalize();
 	TextureManager::GetInstance()->Finalize();
@@ -89,6 +121,12 @@ void Framework::Finalize()
 		dxCommon_->Finalize();
 	}
 	winApp_->Finalize();
+
+	gamePad_.reset();
+	input_.reset();
+	// Sound 側に Finalize() / 終了関数を実装している場合はここで呼び出す
+	sound_ = nullptr;
+
 	CoUninitialize();
 }
 
@@ -108,8 +146,18 @@ void Framework::Update()
 
 	Time::Update();
 
+	DebugDraw::GetInstance()->Clear();
+
 	// ImGui受付 → シーンマネージャの更新(切り替え + 実行中シーン) → 受付終了
 	imguiManager_->Begin();
+
+	if (input_) {
+		input_->Update();
+	}
+	if (gamePad_) {
+		gamePad_->Update();
+	}
+
 	SceneManager::GetInstance()->Update();
 	imguiManager_->End();
 }
