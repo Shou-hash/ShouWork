@@ -378,6 +378,12 @@ ModelData LoadModelFile(const std::string& directoryPath, const std::string& fil
 					if (std::filesystem::exists(fallbackPath, ec) && !ec) {
 						resolvedPath = fallbackPath;
 					}
+					else {
+						std::filesystem::path texDirPath = (baseDir / "textures" / rawPath.filename()).lexically_normal();
+						if (std::filesystem::exists(texDirPath, ec) && !ec) {
+							resolvedPath = texDirPath;
+						}
+					}
 				}
 				matData.textureFilePath = resolvedPath.generic_string();
 			}
@@ -505,7 +511,16 @@ ModelData LoadModelFile(const std::string& directoryPath, const std::string& fil
 			}
 		}
 
+		meshData.name = mesh->mName.C_Str();
 		meshData.material = extractMaterial(mesh->mMaterialIndex);
+
+		if (mesh->mMaterialIndex < scene->mNumMaterials) {
+			aiString matName;
+			if (scene->mMaterials[mesh->mMaterialIndex]->Get(AI_MATKEY_NAME, matName) == AI_SUCCESS) {
+				meshData.materialName = matName.C_Str();
+			}
+		}
+
 		if (modelData.material.textureFilePath.empty() && modelData.material.embeddedTextureData.empty()) {
 			modelData.material = meshData.material;
 		}

@@ -236,6 +236,8 @@ struct MaterialData {
 };
 
 struct MeshData {
+	std::string name;
+	std::string materialName;
 	std::vector<VertexData> vertices;
 	MaterialData material;
 	bool hasSkinning = false;

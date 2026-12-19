@@ -6,6 +6,9 @@
 #include <cassert>
 #include <cmath>
 #include <cstring>
+#include <functional>
+#include <limits>
+#include <unordered_map>
 
 namespace {
 	Quaternion NormalizeQuat(const Quaternion& q) {
@@ -52,7 +55,6 @@ namespace {
 			});
 	}
 
-	// 行ベクトル規約・クォータニオンからの回転+スケール+平行移動行列
 	Matrix4x4 MakeAffineMatrixQuat(const Vector3& scale, const Quaternion& qIn, const Vector3& translate) {
 		Quaternion q = NormalizeQuat(qIn);
 		float x = q.x, y = q.y, z = q.z, w = q.w;
@@ -83,7 +85,6 @@ namespace {
 		return result;
 	}
 
-	// 部分ピボット選択付き Gauss-Jordan 逆行列（90度回転ボーン等でのゼロ除算スキップを回避）
 	Matrix4x4 InverseMatrix4x4(const Matrix4x4& m) {
 		double a[4][8]{};
 		for (int i = 0; i < 4; ++i) {
@@ -191,12 +192,264 @@ namespace {
 			}
 		}
 	}
+
+	// --- 連結成分・空間クラスタ分割ヘルパー ---
+	struct Int3Key {
+		int64_t x, y, z;
+		bool operator==(const Int3Key& o) const {
+			return x == o.x && y == o.y && z == o.z;
+		}
+	};
+
+	struct Int3KeyHash {
+		size_t operator()(const Int3Key& k) const {
+			size_t h = std::hash<int64_t>{}(k.x);
+			h ^= std::hash<int64_t>{}(k.y) + 0x9e3779b9 + (h << 6) + (h >> 2);
+			h ^= std::hash<int64_t>{}(k.z) + 0x9e3779b9 + (h << 6) + (h >> 2);
+			return h;
+		}
+	};
+
+	struct DisjointSet {
+		std::vector<size_t> parent;
+		explicit DisjointSet(size_t n) : parent(n) {
+			for (size_t i = 0; i < n; ++i) {
+				parent[i] = i;
+			}
+		}
+		size_t Find(size_t x) {
+			while (parent[x] != x) {
+				parent[x] = parent[parent[x]];
+				x = parent[x];
+			}
+			return x;
+		}
+		void Unite(size_t a, size_t b) {
+			a = Find(a);
+			b = Find(b);
+			if (a != b) {
+				parent[b] = a;
+			}
+		}
+	};
+
+	struct TriCluster {
+		std::vector<size_t> triIndices;
+		Vector3 minP = { std::numeric_limits<float>::max(), std::numeric_limits<float>::max(), std::numeric_limits<float>::max() };
+		Vector3 maxP = { -std::numeric_limits<float>::max(), -std::numeric_limits<float>::max(), -std::numeric_limits<float>::max() };
+	};
+
+	void ExpandAABB(Vector3& minP, Vector3& maxP, const Vector4& p) {
+		minP.x = std::min(minP.x, p.x);
+		minP.y = std::min(minP.y, p.y);
+		minP.z = std::min(minP.z, p.z);
+		maxP.x = std::max(maxP.x, p.x);
+		maxP.y = std::max(maxP.y, p.y);
+		maxP.z = std::max(maxP.z, p.z);
+	}
+
+	std::vector<TriCluster> BuildSpatialClusters(const std::vector<VertexData>& vertices, size_t maxClusters) {
+		const size_t triCount = vertices.size() / 3;
+		if (triCount == 0) {
+			return {};
+		}
+
+		Vector3 globalMin = { std::numeric_limits<float>::max(), std::numeric_limits<float>::max(), std::numeric_limits<float>::max() };
+		Vector3 globalMax = { -std::numeric_limits<float>::max(), -std::numeric_limits<float>::max(), -std::numeric_limits<float>::max() };
+		for (size_t i = 0; i < triCount * 3; ++i) {
+			ExpandAABB(globalMin, globalMax, vertices[i].position);
+		}
+		const float spanX = globalMax.x - globalMin.x;
+		const float spanY = globalMax.y - globalMin.y;
+		const float spanZ = globalMax.z - globalMin.z;
+		const float globalSpan = std::max({ spanX, spanY, spanZ, 1.0f });
+
+		const float weldStep = std::max(globalSpan * 0.0001f, 0.01f);
+		DisjointSet dsu(triCount);
+		std::unordered_map<Int3Key, size_t, Int3KeyHash> vertexOwner;
+		vertexOwner.reserve(triCount);
+
+		for (size_t t = 0; t < triCount; ++t) {
+			for (size_t k = 0; k < 3; ++k) {
+				const Vector4& p = vertices[t * 3 + k].position;
+				Int3Key key{
+					static_cast<int64_t>(std::llround(p.x / weldStep)),
+					static_cast<int64_t>(std::llround(p.y / weldStep)),
+					static_cast<int64_t>(std::llround(p.z / weldStep))
+				};
+				auto it = vertexOwner.find(key);
+				if (it != vertexOwner.end()) {
+					dsu.Unite(t, it->second);
+				}
+				else {
+					vertexOwner.emplace(key, t);
+				}
+			}
+		}
+
+		std::unordered_map<size_t, size_t> rootToIsland;
+		std::vector<TriCluster> islands;
+		for (size_t t = 0; t < triCount; ++t) {
+			const size_t root = dsu.Find(t);
+			auto it = rootToIsland.find(root);
+			size_t idx = 0;
+			if (it == rootToIsland.end()) {
+				idx = islands.size();
+				rootToIsland.emplace(root, idx);
+				islands.emplace_back();
+			}
+			else {
+				idx = it->second;
+			}
+			auto& island = islands[idx];
+			island.triIndices.push_back(t);
+			ExpandAABB(island.minP, island.maxP, vertices[t * 3 + 0].position);
+			ExpandAABB(island.minP, island.maxP, vertices[t * 3 + 1].position);
+			ExpandAABB(island.minP, island.maxP, vertices[t * 3 + 2].position);
+		}
+
+		if (maxClusters == 0 || islands.size() <= maxClusters) {
+			return islands;
+		}
+
+		float cellSize = std::max(globalSpan / 28.0f, 1.0f);
+		std::unordered_map<Int3Key, size_t, Int3KeyHash> bucketMap;
+		std::vector<size_t> islandBucket(islands.size(), 0);
+		size_t bucketCount = 0;
+
+		for (int iter = 0; iter < 32; ++iter) {
+			bucketMap.clear();
+			bucketCount = 0;
+			for (size_t i = 0; i < islands.size(); ++i) {
+				const auto& isl = islands[i];
+				const float cx = (isl.minP.x + isl.maxP.x) * 0.5f;
+				const float cy = (isl.minP.y + isl.maxP.y) * 0.5f;
+				const float cz = (isl.minP.z + isl.maxP.z) * 0.5f;
+				Int3Key key{
+					static_cast<int64_t>(std::floor(cx / cellSize)),
+					static_cast<int64_t>(std::floor(cy / cellSize)),
+					static_cast<int64_t>(std::floor(cz / cellSize))
+				};
+				auto it = bucketMap.find(key);
+				if (it == bucketMap.end()) {
+					islandBucket[i] = bucketCount;
+					bucketMap.emplace(key, bucketCount);
+					++bucketCount;
+				}
+				else {
+					islandBucket[i] = it->second;
+				}
+			}
+			if (bucketCount <= maxClusters) {
+				break;
+			}
+			cellSize *= 1.18f;
+		}
+
+		std::vector<TriCluster> merged(bucketCount);
+		for (size_t i = 0; i < islands.size(); ++i) {
+			auto& dst = merged[islandBucket[i]];
+			const auto& src = islands[i];
+			dst.triIndices.insert(dst.triIndices.end(), src.triIndices.begin(), src.triIndices.end());
+			dst.minP.x = std::min(dst.minP.x, src.minP.x);
+			dst.minP.y = std::min(dst.minP.y, src.minP.y);
+			dst.minP.z = std::min(dst.minP.z, src.minP.z);
+			dst.maxP.x = std::max(dst.maxP.x, src.maxP.x);
+			dst.maxP.y = std::max(dst.maxP.y, src.maxP.y);
+			dst.maxP.z = std::max(dst.maxP.z, src.maxP.z);
+		}
+		return merged;
+	}
+
+	Vector3 ComputePivot(const Vector3& minP, const Vector3& maxP, ClusterPivotMode mode) {
+		const float cx = (minP.x + maxP.x) * 0.5f;
+		const float cy = (minP.y + maxP.y) * 0.5f;
+		const float cz = (minP.z + maxP.z) * 0.5f;
+		switch (mode) {
+		case ClusterPivotMode::Bottom: return { cx, minP.y, cz };
+		case ClusterPivotMode::Center: return { cx, cy, cz };
+		case ClusterPivotMode::Top:    return { cx, maxP.y, cz };
+		}
+		return { cx, minP.y, cz };
+	}
+
+	void InitializeSkinningBuffer(ID3D12Device* device, const std::shared_ptr<Model>& model) {
+		model->skinningResource = CreateBufferResource(device, kSkinningBufferSize);
+		model->skinningResource->Map(0, nullptr, reinterpret_cast<void**>(&model->skinningData));
+		if (model->skinningData) {
+			std::memset(model->skinningData, 0, sizeof(SkinningBuffer));
+			Matrix4x4 id = MakeIdentity4x4();
+			for (uint32_t i = 0; i < kMaxBones; ++i) {
+				model->skinningData->bones[i].skeletonSpaceMatrix = id;
+				model->skinningData->bones[i].skeletonSpaceInverseTransposeMatrix = id;
+			}
+		}
+		if (model->hasSkinning) {
+			UpdateSkeletonHierarchy(model->skeleton);
+		}
+		model->UpdateSkinningBuffer();
+	}
+
+	RenderMeshInstance CreateRenderInstance(
+		ID3D12Device* device,
+		const std::vector<VertexData>& vertices,
+		const MaterialData& material,
+		D3D12_GPU_DESCRIPTOR_HANDLE srvHandle,
+		const std::string& name,
+		const std::string& materialName)
+	{
+		RenderMeshInstance inst;
+		inst.vertexCount = static_cast<UINT>(vertices.size());
+		inst.name = name;
+		inst.materialName = materialName;
+
+		inst.vertexResource = CreateBufferResource(device, sizeof(VertexData) * inst.vertexCount);
+		inst.vertexBufferView.BufferLocation = inst.vertexResource->GetGPUVirtualAddress();
+		inst.vertexBufferView.SizeInBytes = static_cast<UINT>(sizeof(VertexData) * inst.vertexCount);
+		inst.vertexBufferView.StrideInBytes = sizeof(VertexData);
+		VertexData* vData = nullptr;
+		inst.vertexResource->Map(0, nullptr, reinterpret_cast<void**>(&vData));
+		std::memcpy(vData, vertices.data(), sizeof(VertexData) * inst.vertexCount);
+
+		inst.materialResource = CreateBufferResource(device, sizeof(Material));
+		inst.materialResource->Map(0, nullptr, reinterpret_cast<void**>(&inst.materialData));
+		if (inst.materialData) {
+			inst.materialData->color = material.baseColor;
+			inst.materialData->enableLighting = LightManger::GetInstance()->GetDefaultLightingMode();
+			inst.materialData->uvTransform = MakeIdentity4x4();
+			inst.materialData->shininess = LightManger::GetInstance()->GetDefaultShininess();
+		}
+
+		inst.wvpResource = CreateBufferResource(device, sizeof(TransformationMatrix));
+		inst.wvpResource->Map(0, nullptr, reinterpret_cast<void**>(&inst.wvpData));
+		if (inst.wvpData) {
+			inst.wvpData->WVP = MakeIdentity4x4();
+			inst.wvpData->World = MakeIdentity4x4();
+			inst.wvpData->WorldInverseTranspose = MakeIdentity4x4();
+		}
+
+		inst.defaultSrvGpuHandle = srvHandle;
+		return inst;
+	}
 }
 
 ID3D12Device* ModelLoader::sDevice_ = nullptr;
 ID3D12GraphicsCommandList* ModelLoader::sCommandList_ = nullptr;
 D3D12_GPU_DESCRIPTOR_HANDLE ModelLoader::sDefaultTextureSrvHandleGPU_{};
 std::unordered_map<std::string, std::shared_ptr<Model>> ModelLoader::sModelMap_{};
+
+void Model::SetRenderState(BlendMode blendMode, bool doubleSided, bool alphaCutout) {
+	for (auto& inst : instances) {
+		inst.blendMode = blendMode;
+		inst.doubleSided = doubleSided;
+		inst.alphaCutout = alphaCutout;
+	}
+	for (auto& inst : mergedInstances) {
+		inst.blendMode = blendMode;
+		inst.doubleSided = doubleSided;
+		inst.alphaCutout = alphaCutout;
+	}
+}
 
 std::shared_ptr<Model> Model::CreateFromOBJ(const std::string& modelName, bool smoothing) {
 	return ModelLoader::CreateFromOBJ(modelName, smoothing);
@@ -309,7 +562,6 @@ std::shared_ptr<Model> ModelLoader::LoadModel(const std::string& directoryPath, 
 
 	auto model = std::make_shared<Model>();
 	model->name = modelName.empty() ? std::filesystem::path(filename).stem().string() : modelName;
-
 	model->sourcePath = key;
 
 	ModelData mData = LoadModelFile(directoryPath, filename);
@@ -317,58 +569,13 @@ std::shared_ptr<Model> ModelLoader::LoadModel(const std::string& directoryPath, 
 	model->animations = std::move(mData.animations);
 	model->hasSkinning = mData.hasSkinning;
 
-	// 全モデルに SkinningBuffer を確保（非スキニングモデルは useSkinning = 0）
-	model->skinningResource = CreateBufferResource(sDevice_, kSkinningBufferSize);
-	model->skinningResource->Map(0, nullptr, reinterpret_cast<void**>(&model->skinningData));
-	if (model->skinningData) {
-		std::memset(model->skinningData, 0, sizeof(SkinningBuffer));
-		Matrix4x4 id = MakeIdentity4x4();
-		for (uint32_t i = 0; i < kMaxBones; ++i) {
-			model->skinningData->bones[i].skeletonSpaceMatrix = id;
-			model->skinningData->bones[i].skeletonSpaceInverseTransposeMatrix = id;
-		}
-	}
-
-	if (model->hasSkinning) {
-		UpdateSkeletonHierarchy(model->skeleton);
-	}
-	model->UpdateSkinningBuffer();
+	InitializeSkinningBuffer(sDevice_, model);
 
 	for (size_t meshIdx = 0; meshIdx < mData.meshes.size(); ++meshIdx) {
 		const MeshData& mesh = mData.meshes[meshIdx];
-		RenderMeshInstance inst;
-		inst.vertexCount = static_cast<UINT>(mesh.vertices.size());
-		if (inst.vertexCount == 0) continue;
+		if (mesh.vertices.empty()) continue;
 
-		// 1. 頂点バッファ生成
-		inst.vertexResource = CreateBufferResource(sDevice_, sizeof(VertexData) * inst.vertexCount);
-		inst.vertexBufferView.BufferLocation = inst.vertexResource->GetGPUVirtualAddress();
-		inst.vertexBufferView.SizeInBytes = static_cast<UINT>(sizeof(VertexData) * inst.vertexCount);
-		inst.vertexBufferView.StrideInBytes = sizeof(VertexData);
-		VertexData* vData = nullptr;
-		inst.vertexResource->Map(0, nullptr, reinterpret_cast<void**>(&vData));
-		std::memcpy(vData, mesh.vertices.data(), sizeof(VertexData) * inst.vertexCount);
-
-		// 2. マテリアルバッファ生成
-		inst.materialResource = CreateBufferResource(sDevice_, sizeof(Material));
-		inst.materialResource->Map(0, nullptr, reinterpret_cast<void**>(&inst.materialData));
-		if (inst.materialData) {
-			inst.materialData->color = mesh.material.baseColor;
-			inst.materialData->enableLighting = LightManger::GetInstance()->GetDefaultLightingMode();
-			inst.materialData->uvTransform = MakeIdentity4x4();
-			inst.materialData->shininess = LightManger::GetInstance()->GetDefaultShininess();
-		}
-
-		// 3. WVPバッファ生成
-		inst.wvpResource = CreateBufferResource(sDevice_, sizeof(TransformationMatrix));
-		inst.wvpResource->Map(0, nullptr, reinterpret_cast<void**>(&inst.wvpData));
-		if (inst.wvpData) {
-			inst.wvpData->WVP = MakeIdentity4x4();
-			inst.wvpData->World = MakeIdentity4x4();
-			inst.wvpData->WorldInverseTranspose = MakeIdentity4x4();
-		}
-
-		// 4. テクスチャ読み込み & SRV割り当て（埋め込み優先 -> 外部ファイル -> デフォルト）
+		D3D12_GPU_DESCRIPTOR_HANDLE srvHandle = sDefaultTextureSrvHandleGPU_;
 		if (!mesh.material.embeddedTextureData.empty()) {
 			D3D12_GPU_DESCRIPTOR_HANDLE handle = TextureManager::GetInstance()->LoadTextureFromMemoryAndCreateSRV(
 				mesh.material.embeddedTextureKey,
@@ -378,15 +585,104 @@ std::shared_ptr<Model> ModelLoader::LoadModel(const std::string& directoryPath, 
 				mesh.material.embeddedHeight,
 				mesh.material.embeddedFormatHint
 			);
-			inst.defaultSrvGpuHandle = (handle.ptr != 0) ? handle : sDefaultTextureSrvHandleGPU_;
+			srvHandle = (handle.ptr != 0) ? handle : sDefaultTextureSrvHandleGPU_;
 		}
 		else {
-			inst.defaultSrvGpuHandle = LoadTextureAndCreateSRV(mesh.material.textureFilePath);
+			srvHandle = LoadTextureAndCreateSRV(mesh.material.textureFilePath);
 		}
 
-		model->instances.push_back(inst);
+		std::string instName = !mesh.name.empty() ? mesh.name : ("Mesh_" + std::to_string(meshIdx));
+		model->instances.push_back(CreateRenderInstance(sDevice_, mesh.vertices, mesh.material, srvHandle, instName, mesh.materialName));
 	}
 
+	sModelMap_[key] = model;
+	return model;
+}
+
+std::shared_ptr<Model> ModelLoader::LoadClusteredModel(
+	const std::string& filePath,
+	const std::string& modelName,
+	ClusterPivotMode pivotMode,
+	size_t maxClusters)
+{
+	(void)maxClusters; // 頂点埋め込み方式では上限統合を廃止し、1塊=1ピボットで完全分離する
+	assert(sDevice_ && "ModelLoader::Initialize が呼ばれていません。");
+
+	std::filesystem::path p(filePath);
+	std::string dirPath = p.parent_path().generic_string();
+	std::string fileName = p.filename().string();
+	std::string normPath = p.lexically_normal().generic_string();
+	std::string key = normPath + "#vspivot#" + std::to_string(static_cast<int>(pivotMode));
+
+	auto it = sModelMap_.find(key);
+	if (it != sModelMap_.end()) {
+		return it->second;
+	}
+
+	auto model = std::make_shared<Model>();
+	model->name = modelName.empty() ? p.stem().string() : modelName;
+	model->sourcePath = normPath;
+
+	ModelData mData = LoadModelFile(dirPath, fileName);
+	model->skeleton = std::move(mData.skeleton);
+	model->animations = std::move(mData.animations);
+	model->hasSkinning = false;
+
+	InitializeSkinningBuffer(sDevice_, model);
+
+	for (size_t meshIdx = 0; meshIdx < mData.meshes.size(); ++meshIdx) {
+		const MeshData& mesh = mData.meshes[meshIdx];
+		if (mesh.vertices.empty()) continue;
+
+		D3D12_GPU_DESCRIPTOR_HANDLE srvHandle = sDefaultTextureSrvHandleGPU_;
+		if (!mesh.material.embeddedTextureData.empty()) {
+			D3D12_GPU_DESCRIPTOR_HANDLE handle = TextureManager::GetInstance()->LoadTextureFromMemoryAndCreateSRV(
+				mesh.material.embeddedTextureKey,
+				mesh.material.embeddedTextureData.data(),
+				mesh.material.embeddedTextureData.size(),
+				mesh.material.embeddedWidth,
+				mesh.material.embeddedHeight,
+				mesh.material.embeddedFormatHint
+			);
+			srvHandle = (handle.ptr != 0) ? handle : sDefaultTextureSrvHandleGPU_;
+		}
+		else {
+			srvHandle = LoadTextureAndCreateSRV(mesh.material.textureFilePath);
+		}
+
+		std::string baseName = !mesh.name.empty() ? mesh.name : model->name;
+
+		// maxClusters = 0 で強制統合なし（全連結成分を個別ピボットとして取得）
+		std::vector<TriCluster> islands = BuildSpatialClusters(mesh.vertices, 0);
+		std::vector<VertexData> bakedVerts = mesh.vertices;
+
+		for (const auto& island : islands) {
+			const Vector3 pivot = ComputePivot(island.minP, island.maxP, pivotMode);
+			model->foliagePivots.push_back(pivot);
+
+			for (size_t triIdx : island.triIndices) {
+				for (size_t k = 0; k < 3; ++k) {
+					VertexData& v = bakedVerts[triIdx * 3 + k];
+					v.boneIndices[0] = 0;
+					v.boneIndices[1] = 0;
+					v.boneIndices[2] = 0;
+					v.boneIndices[3] = 0;
+					v.boneWeights[0] = pivot.x;
+					v.boneWeights[1] = pivot.y;
+					v.boneWeights[2] = pivot.z;
+					v.boneWeights[3] = 1.0f; // 頂点ピボット有効フラグ
+				}
+			}
+		}
+
+		RenderMeshInstance mergedInst = CreateRenderInstance(
+			sDevice_, bakedVerts, mesh.material, srvHandle, baseName + "_merged", mesh.materialName);
+		mergedInst.useLocalMatrix = false;
+		mergedInst.visible = true;
+		model->mergedInstances.push_back(std::move(mergedInst));
+	}
+
+	model->useMergedDraw = true;
 	sModelMap_[key] = model;
 	return model;
 }
@@ -435,7 +731,6 @@ void ModelLoader::Finalize() {
 	sCommandList_ = nullptr;
 }
 
-// --- Model クラスの描画関数実装 ---
 void Model::PreDraw() {
 	ModelDraw::PreDraw();
 }

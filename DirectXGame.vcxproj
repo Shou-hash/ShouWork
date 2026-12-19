@@ -188,6 +188,7 @@ copy "$(WindowsSdkDir)bin\$(TargetPlatformVersion)\x64\dxil.dll" "$(TargetDir)dx
     <ClCompile Include="Engine\math\Collision.cpp" />
     <ClCompile Include="Engine\math\Matrix4x4.cpp" />
     <ClCompile Include="Engine\PostProcess\PostProcessManager.cpp" />
+    <ClCompile Include="FoliageGrowController.cpp" />
     <ClCompile Include="GameScene.cpp" />
     <ClCompile Include="main.cpp">
       <Optimization Condition="'$(Configuration)|$(Platform)'=='Development|x64'">MaxSpeed</Optimization>
@@ -229,6 +230,7 @@ copy "$(WindowsSdkDir)bin\$(TargetPlatformVersion)\x64\dxil.dll" "$(TargetDir)dx
     <ClInclude Include="Engine\math\Collision.h" />
     <ClInclude Include="Engine\math\Matrix4x4.h" />
     <ClInclude Include="Engine\PostProcess\PostProcessManager.h" />
+    <ClInclude Include="FoliageGrowController.h" />
     <ClInclude Include="GameScene.h" />
     <ClInclude Include="MyGame.h" />
     <ClInclude Include="nlohmann\adl_serializer.hpp" />

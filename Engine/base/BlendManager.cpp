@@ -42,7 +42,7 @@ D3D12_BLEND_DESC BlendManager::CreateBlendDesc(BlendMode blendMode) {
 	case kBlendModeSubtract: // 減算: Dest * 1 - Src * SrcA
 		rt.BlendEnable = TRUE;
 		rt.SrcBlend = D3D12_BLEND_SRC_ALPHA;
-		rt.BlendOp = D3D12_BLEND_OP_REV_SUBTRACT; // REV_SUBTRACTで (Dest - Src)
+		rt.BlendOp = D3D12_BLEND_OP_REV_SUBTRACT;
 		rt.DestBlend = D3D12_BLEND_ONE;
 		break;
 
@@ -68,13 +68,15 @@ D3D12_BLEND_DESC BlendManager::CreateBlendDesc(BlendMode blendMode) {
 	return blendDesc;
 }
 
-void BlendManager::Initialize(
+void BlendManager::BuildPipelineSet(
 	ID3D12Device* device,
 	ID3D12RootSignature* rootSignature,
 	IDxcBlob* vertexShaderBlob,
 	IDxcBlob* pixelShaderBlob,
 	DXGI_FORMAT rtvFormat,
-	DXGI_FORMAT dsvFormat)
+	DXGI_FORMAT dsvFormat,
+	D3D12_CULL_MODE cullMode,
+	std::array<Microsoft::WRL::ComPtr<ID3D12PipelineState>, kCountOfBlendMode>& outArray)
 {
 	D3D12_INPUT_ELEMENT_DESC inputElementDescs[5] = {};
 	inputElementDescs[0] = { "POSITION", 0, DXGI_FORMAT_R32G32B32A32_FLOAT, 0, D3D12_APPEND_ALIGNED_ELEMENT, D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0 };
@@ -84,7 +86,7 @@ void BlendManager::Initialize(
 	inputElementDescs[4] = { "WEIGHT",   0, DXGI_FORMAT_R32G32B32A32_FLOAT, 0, D3D12_APPEND_ALIGNED_ELEMENT, D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0 };
 
 	D3D12_RASTERIZER_DESC rasterizerDesc{};
-	rasterizerDesc.CullMode = D3D12_CULL_MODE_BACK;
+	rasterizerDesc.CullMode = cullMode;
 	rasterizerDesc.FillMode = D3D12_FILL_MODE_SOLID;
 
 	D3D12_DEPTH_STENCIL_DESC depthStencilDesc{};
@@ -110,20 +112,72 @@ void BlendManager::Initialize(
 		gpsDesc.DepthStencilState = depthStencilDesc;
 		gpsDesc.DSVFormat = dsvFormat;
 
-		HRESULT hr = device->CreateGraphicsPipelineState(&gpsDesc, IID_PPV_ARGS(&pipelineStates_[i]));
+		HRESULT hr = device->CreateGraphicsPipelineState(&gpsDesc, IID_PPV_ARGS(&outArray[i]));
 		assert(SUCCEEDED(hr));
 	}
 }
 
-void BlendManager::SetPipelineState(ID3D12GraphicsCommandList* commandList, BlendMode blendMode) {
-	uint32_t index = static_cast<uint32_t>(blendMode);
-	if (index < kCountOfBlendMode && pipelineStates_[index]) {
-		commandList->SetPipelineState(pipelineStates_[index].Get());
+void BlendManager::Initialize(
+	ID3D12Device* device,
+	ID3D12RootSignature* rootSignature,
+	IDxcBlob* vertexShaderBlob,
+	IDxcBlob* pixelShaderBlob,
+	DXGI_FORMAT rtvFormat,
+	DXGI_FORMAT dsvFormat)
+{
+	BuildPipelineSet(device, rootSignature, vertexShaderBlob, pixelShaderBlob, rtvFormat, dsvFormat, D3D12_CULL_MODE_BACK, pipelineStates_);
+	BuildPipelineSet(device, rootSignature, vertexShaderBlob, pixelShaderBlob, rtvFormat, dsvFormat, D3D12_CULL_MODE_NONE, pipelineStatesNoCull_);
+}
+
+void BlendManager::InitializeOpaquePipelineStates(
+	ID3D12Device* device,
+	ID3D12RootSignature* rootSignature,
+	IDxcBlob* vertexShaderBlob,
+	IDxcBlob* opaquePixelShaderBlob,
+	DXGI_FORMAT rtvFormat,
+	DXGI_FORMAT dsvFormat)
+{
+	if (!opaquePixelShaderBlob) { return; }
+	BuildPipelineSet(device, rootSignature, vertexShaderBlob, opaquePixelShaderBlob, rtvFormat, dsvFormat, D3D12_CULL_MODE_BACK, opaquePipelineStates_);
+	BuildPipelineSet(device, rootSignature, vertexShaderBlob, opaquePixelShaderBlob, rtvFormat, dsvFormat, D3D12_CULL_MODE_NONE, opaquePipelineStatesNoCull_);
+}
+
+ID3D12PipelineState* BlendManager::GetPipelineState(
+	BlendMode blendMode,
+	bool doubleSided,
+	bool alphaCutout) const
+{
+	const uint32_t index = static_cast<uint32_t>(blendMode);
+	if (index >= kCountOfBlendMode) { return nullptr; }
+
+	if (!alphaCutout) {
+		const auto& opaqueArr = doubleSided ? opaquePipelineStatesNoCull_ : opaquePipelineStates_;
+		if (opaqueArr[index]) {
+			return opaqueArr[index].Get();
+		}
+	}
+
+	const auto& arr = doubleSided ? pipelineStatesNoCull_ : pipelineStates_;
+	if (arr[index]) {
+		return arr[index].Get();
+	}
+	return pipelineStates_[index].Get();
+}
+
+void BlendManager::SetPipelineState(
+	ID3D12GraphicsCommandList* commandList,
+	BlendMode blendMode,
+	bool doubleSided,
+	bool alphaCutout)
+{
+	if (ID3D12PipelineState* pso = GetPipelineState(blendMode, doubleSided, alphaCutout)) {
+		commandList->SetPipelineState(pso);
 	}
 }
 
 void BlendManager::Finalize() {
-	for (auto& pso : pipelineStates_) {
-		pso.Reset();
-	}
+	for (auto& pso : pipelineStates_) { pso.Reset(); }
+	for (auto& pso : pipelineStatesNoCull_) { pso.Reset(); }
+	for (auto& pso : opaquePipelineStates_) { pso.Reset(); }
+	for (auto& pso : opaquePipelineStatesNoCull_) { pso.Reset(); }
 }

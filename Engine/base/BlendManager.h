@@ -29,7 +29,7 @@ public:
 	// 各ブレンドモードの設定（D3D12_BLEND_DESC）を生成する関数
 	static D3D12_BLEND_DESC CreateBlendDesc(BlendMode blendMode);
 
-	// 全ブレンドモードのPSOを生成して初期化
+	// 既存シグネチャ互換（背面カリング / 両面カリングの両方を自動生成）
 	void Initialize(
 		ID3D12Device* device,
 		ID3D12RootSignature* rootSignature,
@@ -38,14 +38,47 @@ public:
 		DXGI_FORMAT rtvFormat,
 		DXGI_FORMAT dsvFormat);
 
-	// コマンドリストに指定したブレンドモードのPipeline Stateをセット
-	void SetPipelineState(ID3D12GraphicsCommandList* commandList, BlendMode blendMode);
+	// 任意: discard を含まない不透明専用PSで Early-Z 有効の PSO を追加生成する
+	void InitializeOpaquePipelineStates(
+		ID3D12Device* device,
+		ID3D12RootSignature* rootSignature,
+		IDxcBlob* vertexShaderBlob,
+		IDxcBlob* opaquePixelShaderBlob,
+		DXGI_FORMAT rtvFormat,
+		DXGI_FORMAT dsvFormat);
+
+	// キャッシュ比較用に PSO ポインタを直接取得
+	ID3D12PipelineState* GetPipelineState(
+		BlendMode blendMode,
+		bool doubleSided = false,
+		bool alphaCutout = true) const;
+
+	// コマンドリストに指定条件の Pipeline State をセット
+	void SetPipelineState(
+		ID3D12GraphicsCommandList* commandList,
+		BlendMode blendMode,
+		bool doubleSided = false,
+		bool alphaCutout = true);
 
 	// 全PSOの解放
 	void Finalize();
+
 private:
 	BlendManager() = default;
 	~BlendManager() = default;
 
+	void BuildPipelineSet(
+		ID3D12Device* device,
+		ID3D12RootSignature* rootSignature,
+		IDxcBlob* vertexShaderBlob,
+		IDxcBlob* pixelShaderBlob,
+		DXGI_FORMAT rtvFormat,
+		DXGI_FORMAT dsvFormat,
+		D3D12_CULL_MODE cullMode,
+		std::array<Microsoft::WRL::ComPtr<ID3D12PipelineState>, kCountOfBlendMode>& outArray);
+
 	std::array<Microsoft::WRL::ComPtr<ID3D12PipelineState>, kCountOfBlendMode> pipelineStates_;
+	std::array<Microsoft::WRL::ComPtr<ID3D12PipelineState>, kCountOfBlendMode> pipelineStatesNoCull_;
+	std::array<Microsoft::WRL::ComPtr<ID3D12PipelineState>, kCountOfBlendMode> opaquePipelineStates_;
+	std::array<Microsoft::WRL::ComPtr<ID3D12PipelineState>, kCountOfBlendMode> opaquePipelineStatesNoCull_;
 };
