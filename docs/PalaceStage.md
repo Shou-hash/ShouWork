@@ -1,0 +1,55 @@
+---
+tags: [class, scene, stage, foliage]
+file: PalaceStage.h / PalaceStage.cpp
+---
+
+# PalaceStage
+
+← [[00_Index]] | 関連: [[GameScene]] [[ModelLoader]] [[ModelDraw]] [[SceneModelUtils]] [[GameSceneSerializer]]
+
+`ForestCanal_Palace_v2` ステージ一式（静的本体＋植物 5 パーツ）の読み込み・水面アニメーション・植物成長コントローラ（`FoliageGrowController`）・木ターゲット座標収集・ImGui 編集を担当するクラス（アプリ層）。
+
+## クラス図
+```mermaid
+classDiagram
+  class PalaceStage {
+    +Initialize(palaceDir)
+    +Update(dt)
+    +Draw(viewMatrix, projectionMatrix, cameraPosition)
+    +CollectTreeTargets() vector~Vector3~
+    +ToggleFoliage()
+    +GrowFoliageIfHidden()
+    +IsFoliageTargetVisible() bool
+    +GetTransform() Transform
+    +SetTransform(t)
+    +GetFoliage() FoliageGrowController
+    +DrawTransformImGui()
+    +DrawStaticInspectorImGui(selectedMeshIndex)
+    +DrawFoliageInspectorImGui()
+    -palaceStatic_ : shared_ptr~Model~
+    -treeBark_ / folLeafCore_ / folCanopy_ / folHanging_ / folBushes_ : shared_ptr~Model~
+    -transform_ : Transform
+    -foliage_ : FoliageGrowController
+    -waterTime_ : float
+  }
+  PalaceStage *-- FoliageGrowController
+  PalaceStage --> Model
+```
+
+## 管理モデルと描画ステート
+| メンバ | ファイル名（`Resources/ForestCanal_Palace_v2/`） | 読込 / ピボット / 役割 | 描画ステート (`blend`, `doubleSided`, `alphaCutout`) |
+|---|---|---|---|
+| `palaceStatic_` | `..._Static.obj` | `Model::CreateFromFile` | 通常不透明。名前に `"Foliage"` を含むと両面＋2値抜き。`"Water"` を含むと **Waterモード(`enableLighting = 5`, `Normal`ブレンド, 両面, `shininess = 220`, `color = {0.04, 0.14, 0.16, 0.90}`)** |
+| `treeBark_` | `..._TREE_Bark.obj` | `LoadClusteredModel` / `Bottom` / `Trunk` | `None, false, false` |
+| `folBushes_` | `..._FOL_Bushes.obj` | `LoadClusteredModel` / `Bottom` / `Bush` | `None, true, true` |
+| `folLeafCore_` | `..._FOL_LeafCore.obj` | `LoadClusteredModel` / `Center` / `LeafCore` | `None, false, false` |
+| `folCanopy_` | `..._FOL_Canopy.obj` | `LoadClusteredModel` / `Center` / `Canopy` | `None, true, true` |
+| `folHanging_` | `..._FOL_Hanging.obj` | `LoadClusteredModel` / `Top` / `Hanging` | `None, true, true` |
+
+## 主な処理
+- **`Update(dt)`**: `waterTime_` を加算して `enableLighting == 5` のマテリアルへ書き込み → `foliage_.Update(dt)` → `SceneModelUtils::UpdateModelUV(palaceStatic_)`。
+- **`CollectTreeTargets()`**: `treeBark_->foliagePivots` を `transform_` のワールド行列で変換し、プレイヤーのスキル／演出等へ渡す木ターゲット座標配列を生成。
+- **`GrowFoliageIfHidden()`**: 植物が非表示状態なら成長アニメーションを発火（`Player` の Skill1 コールバックから呼ばれる）。
+
+> [!note] `waveOrigin` の算出
+> `Initialize` では `treeBark_->instances` の `pivot` 平均で `waveOrigin` を更新しようとしているが、現行 `ModelLoader::LoadClusteredModel` は `mergedInstances`＋`foliagePivots` 方式のため `instances` が空になり、既定値 `{13.38f, 0.0f, -25.08f}` が使われる（`foliagePivots` から平均を取る形へ統一可能）。
