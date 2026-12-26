@@ -17,16 +17,16 @@ file: GameSceneSerializer.h / GameSceneSerializer.cpp
 | キー | 型 | 対象クラス |
 |---|---|---|
 | `palaceTransform` | `Transform` | [[PalaceStage]] |
-| `playerTransform` | `Transform` | `Player` |
+| `playerTransform` | `Transform` | [[Player]] |
 | `uiLightDirection` | `float[3]` | [[SceneLighting]] |
 | `lightColor` | `Vector4` | [[SceneLighting]] |
 | `lightIntensity` | `float` | [[SceneLighting]] |
-| `foliageDuration` | `float` | [[PalaceStage]] (`FoliageGrowController`) |
-| `foliageWaveSpread` | `float` | [[PalaceStage]] (`FoliageGrowController`) |
+| `foliageDuration` | `float` | [[PalaceStage]] ([[FoliageGrowController]]) |
+| `foliageWaveSpread` | `float` | [[PalaceStage]] ([[FoliageGrowController]]) |
 | `cameraTranslate` | `Vector3` | [[GameCameraController]] (`Camera`) |
 | `cameraRotate` | `Vector3` | [[GameCameraController]] (`Camera`) |
 | `cameraFarClip` | `float` | [[GameCameraController]]（両カメラ同期） |
 | `debugCamMoveSpeed` | `float` | [[GameCameraController]] (`DebugCamera`) |
 
 > [!warning] 注意点
-> `Load` 内の `file >> j;` は例外捕捉（`try/catch`）が無いため、JSON 破損時に例外送出される。また、`ExtraModelManager`・`PointLight`・`SpotLight`・`PostProcessManager` の設定は保存対象外。
+> `Load` 内の `file >> j;` は例外捕捉（`try/catch`）が無いため、JSON 破損時に例外送出される。また、`ExtraModelManager`・`PointLight`・`SpotLight`・`PostProcessManager` の設定は保存対象外。植物の `progress`、カメラモード、`DebugCamera` の位置・回転も保存されない。

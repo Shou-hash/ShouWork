@@ -1,13 +1,16 @@
 ---
 tags: [class, rendering, particle, directx12, compute, collision]
-file: Particle.h / Particle.cpp / Particle.CS.hlsl / Particle.VS.hlsl / Particle.PS.hlsl / Particle.hlsli
+file: Engine/base/Particle.h / Engine/base/Particle.cpp / Engine/shaders/Particle.CS.hlsl / Engine/shaders/Particle.VS.hlsl / Engine/shaders/Particle.PS.hlsl / Engine/shaders/Particle.hlsli
 ---
 
 # Particle
 
-← [[00_Index]] | 関連: [[GameScene]] [[SrvManager]] [[描画フロー]] [[用語集]] [[演出モードとEditor]] [[Particleシェーダー]] [[マウスと竜巻の操作]]
+← [[00_Index]] | 関連: [[SrvManager]] [[描画フロー]] [[用語集]] [[演出モードとEditor]] [[Particleシェーダー]] [[マウスと竜巻の操作]]
 
 **GPU(Compute Shader)パーティクル**。粒の生成・移動・当たり判定・行列計算をすべて Compute Shader が行い、描画は1回の `DrawInstanced(頂点数, kNumMaxInstance)` で全粒をまとめて描く。
+
+> [!warning] 現在はどのシーンからも使われていない
+> `Common.h` が include しているだけで、`Particle` を生成しているコードは無い。[[GameScene]] は責務分離の際に `sceneMode_` ごと Particle を手放した。以下の `GameScene` に関する記述は、組み込まれていた当時の設計メモとして残している。再び使う場合は `Initialize` / `Update` / `Draw` の呼び出しをシーン側に追加する。
 
 > [!note] 旧実装からの変化
 > - 以前は CPU の `std::list` で最大100粒を更新していた → **GPUバッファに粒の状態が常駐**(最大 **10240** 粒)。CPU は定数バッファを書くだけ。
@@ -112,4 +115,6 @@ PSO選択(モード0=加算 / 他=プリセットの `additive`)→ Particle専�
 > - ヒット数は Readback で **1フレーム遅れ**。`Map` を毎フレーム行う(粒数は4バイト1つだけなので軽い)
 > - 加算ブレンド(モード0)は **カリングなし・深度書き込みなし**。モード1〜5は通常αに切替可能
 > - `Particle.CS.hlsl` は約1700行。dxc の警告が1つでもあると `CompileShader` の `assert(false)` で止まる → [[気づき・改善候補]]
-> - `Particle.h/.cpp` 本体に変更があった場合は再アップロード後に差分反映する。
+> - PSO の `RTVFormats[0]` は `R8G8B8A8_UNORM_SRGB` だが、Scene RT の RTV は `R8G8B8A8_UNORM` で一致していない → [[DirectXCommon関数群]]
+> - `Draw` はプリミティブトポロジを設定しない。呼び出し側で `TRIANGLELIST` にしておく
+> - 稲光の抽選は `std::rand` を使う。RT の α は書き込みマスク RGB と `ZERO` / `ONE` で保護している

@@ -47,4 +47,6 @@ setter 呼び出し時に `isDirty_ = true` を立て、`Update()`（`Draw()` �
 > [!warning]
 > - **`Draw()` 内で `LightManger::Bind()` の直後に `Root[1]` を `sDefaultLightResource_` で上書きしている**。`enableLighting == 0` なら影響ないが、ライティング有効時は `LightManger` 側の平行光源ではなくダミー平行光源が使われる（slot 4/5/6 は `LightManger` の値のまま）。
 > - `Draw()` 自体は `SetGraphicsRootSignature` を呼ばないため、`Sprite::PreDraw()` または呼び出し側で共通 RS がバインドされている必要がある。
-> - 投影行列が `WinApp::kWindowWidth` / `kWindowHeight` 固定。リサイズ追従仕様は `WinApp` / `Framework` 側と合わせて要確認。
+> - 投影行列が `WinApp::kWindowWidth` / `kWindowHeight` 固定。Scene RT も 1280×720 固定なので現状は一致する（[[Framework]] はリサイズを Scene RT へ伝えない）。
+> - `Draw()` は PSO・テクスチャ・slot 7 を直接変更するが、[[ModelDraw]] のステートキャッシュは更新されない。`Sprite` の後に再びモデルを描く場合は `ModelDraw::PreDraw()` を呼んでキャッシュをリセットする。
+> - **現状未使用**: `StaticInitialize()` / `StaticFinalize()` を含め、エンジン層・アプリ層のどこからも呼ばれていない。使う場合は先に `StaticInitialize()` を呼ぶ（`Initialize()` 内で `assert`）。[[TitleScene]] のロゴは `Sprite` ではなく `plane` モデルで描いている。

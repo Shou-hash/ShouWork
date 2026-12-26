@@ -5,7 +5,7 @@ file: GameScene.h / GameScene.cpp
 
 # GameScene
 
-← [[00_Index]] | 関連: [[PalaceStage]] [[GameCameraController]] [[SceneLighting]] [[ExtraModelManager]] [[GameSceneEditorUI]] [[GameSceneSerializer]] [[SceneModelUtils]] [[SceneManager]] [[LightManager]] [[描画フロー]] [[フレームループ]]
+← [[00_Index]] | 関連: [[PalaceStage]] [[Player]] [[FoliageGrowController]] [[GameCameraController]] [[SceneLighting]] [[ExtraModelManager]] [[GameSceneEditorUI]] [[GameSceneSerializer]] [[SceneModelUtils]] [[SceneManager]] [[LightManager]] [[描画フロー]] [[フレームループ]]
 
 **`ForestCanal_Palace_v2`＋植物成長アニメーション＋`Player`（8種GLBアニメ）** を扱うエディタ付きメインシーン（`BaseScene` 継承・アプリ層）。
 肥大化していた責務を **6つの専門クラス＋1ユーティリティ** に分離し、`GameScene` 本体は「ライフサイクル管理・入力ルーティング・各クラス間の連携（オーケストレーション）」のみに集約されている。
@@ -49,8 +49,8 @@ classDiagram
 |---|---|
 | [[SceneLighting]] | 平行光源 (`DirectionalLight`) と 1×1 白テクスチャ（SRV 確保・解放含む） |
 | [[GameCameraController]] | `Camera` / `DebugCamera`・3モード切替・オービット追従・宮殿フォーカス・カメラImGui |
-| [[PalaceStage]] | 宮殿 Static・植物5モデル・水面時間 (`waterTime_`)・`FoliageGrowController`・木ターゲット収集 |
-| `Player` | プレイヤー8種GLBアニメ・移動/スキル制御・Skill1コールバック・プレイヤーImGui |
+| [[PalaceStage]] | 宮殿 Static・植物5モデル・水面時間 (`waterTime_`)・[[FoliageGrowController]]・木ターゲット収集 |
+| [[Player]] | プレイヤー8種GLBアニメ・移動/スキル制御・Skill1コールバック・プレイヤーImGui |
 | [[ExtraModelManager]] | D&D 追加モデル管理・アニメ/UV/WVP更新・描画・Inspector |
 | [[GameSceneEditorUI]] | Toolbar / Hierarchy / Inspector / Content Browser / Console 描画と選択管理 |
 | [[GameSceneSerializer]] | `save_data.json` のセーブ＆ロード |
@@ -83,3 +83,8 @@ classDiagram
   2. `ModelDraw::PreDraw()` → `palace_.Draw()` → `player_.Draw()` → `extraModels_.Draw()` → `ModelDraw::PostDraw()`
 - **`Finalize`**: `ctx_.sound->SoundUnload(&soundData_)` → `extraModels_.Clear()` → `lighting_.Finalize()`（白テクスチャ SRV 解放）
 - **エディタフック**: `OnDrawFileMenu` / `OnDrawWindowMenu` / `OnDrawEditorPanels` は `BuildEditorContext()` で参照束を作り [[GameSceneEditorUI]] へ委譲。
+
+> [!warning] 注意点
+> - ショートカットはカメラモードに関係なく有効。`Ctrl+S` の `S` は後退キーと同じなので、Debug / PlayerFollow モードでは保存と同時に少し後退する。
+> - `SoundUnload` は再生中のボイスを止めない。`fanfare.wav` の再生中に `ESC` で抜けると、解放済みの音声データを参照する恐れがある → [[Sound]]
+> - `Finalize` 自身は `WaitForGPU()` を呼ばず、[[SceneManager]] が先に待つことを前提にしている。

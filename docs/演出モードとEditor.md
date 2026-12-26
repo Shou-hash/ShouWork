@@ -9,8 +9,13 @@ aliases:
 ---
 # 演出モードとEditor
 
+← [[00_Index]] | 関連: [[Particle]] / [[Particleシェーダー]] / [[マウスと竜巻の操作]] / [[背景と白テクスチャ]] / [[nlohmann_json]]
+
+> [!warning] 現在の GameScene には組み込まれていない
+> `sceneMode_`・`worldModel_`・`playerModel_`・Particle Editor は責務分離後の [[GameScene]] に無い。モード0〜5の実装は [[Particle]] とシェーダーに残っているため、再び使うときの設計メモとして残す。
+
 `GameScene` の `sceneMode_` で演出を切り替える。実体は `Particle::SetMode()`(0〜5)。モード6(`World`)では `GameScene` 側で `worldModel_` のみを描画し、`Particle` には `0` を渡す。
-関連: [[Particle]] / [[Particleシェーダー]] / [[マウスと竜巻の操作]] / [[背景と白テクスチャ]] / [[nlohmann_json]]
+
 
 ## モード一覧
 | mode | 名前 | キー | 空間 | モデル | 背景 | 内容 |

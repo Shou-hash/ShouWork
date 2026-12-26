@@ -1,13 +1,10 @@
 ---
-tags:
-  - shader
-  - hlsl
-  - particle
+tags: [shader, hlsl, particle]
+file: Engine/shaders/Particle.CS.hlsl / Engine/shaders/Particle.VS.hlsl / Engine/shaders/Particle.PS.hlsl / Engine/shaders/Particle.hlsli
 ---
 # Particleシェーダー
 
-ファイル: `Engine/Shaders/Particle.CS.hlsl`(約1760行)/ `Particle.VS.hlsl` / `Particle.PS.hlsl`(約330行)/ `Particle.hlsli`
-関連: [[Particle]] / [[演出モードとEditor]] / [[RootSignatureとCBV対応表]] / [[マウスと竜巻の操作]]
+← [[00_Index]] | 関連: [[Particle]] / [[演出モードとEditor]] / [[RootSignatureとCBV対応表]] / [[マウスと竜巻の操作]]
 
 ## 役割
 | ファイル | 役割 |
@@ -71,4 +68,4 @@ tags:
 ## 注意
 - 砂漠(モード1)は3Dワールド単位で動く。C++側 `Particle::Update` が、サイズ(×0.022)・速度(×0.016)・マウス半径などを**ワールド単位に換算**して渡している。
 - `CompileShader` は dxc が警告を1つでも出すと `assert(false)` で止まる(HLSLの警告=クラッシュ)。エラー文は VS の「出力」ウィンドウ。
-- CS の Update は **コマンドリストが開いている間**(`PreDraw` 後)に呼ぶ。`GameScene::Draw` の中で実行している。
+- CS の Update は **コマンドリストが開いている間**(`PreDraw` 後)に呼ぶ。シーンの `Draw` の中で実行する（現在は Particle 自体が未使用 → [[Particle]]）。

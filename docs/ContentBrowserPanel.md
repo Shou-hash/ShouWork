@@ -1,11 +1,11 @@
 ---
 tags: [class, imgui, editor]
-file: ContentBrowserPanel.h / ContentBrowserPanel.cpp
+file: Engine/2d/ContentBrowserPanel.h / Engine/2d/ContentBrowserPanel.cpp
 ---
 
 # ContentBrowserPanel
 
-← [[00_Index]] | 関連: [[GameScene]] [[ImGuiManager]] [[TextureManager]]
+← [[00_Index]] | 関連: [[GameSceneEditorUI]] [[ExtraModelManager]] [[ImGuiManager]] [[TextureManager]]
 
 `Resources` フォルダ内をサムネイル一覧で表示し、`.obj` や画像ファイルを `Hierarchy` / `Inspector` へドラッグ&ドロップする送信元パネル。
 
@@ -43,7 +43,7 @@ file: ContentBrowserPanel.h / ContentBrowserPanel.cpp
 
 ## 注意点
 > [!note]
-> - `ContentBrowserPanel.cpp` は `#include "ContentBrowserPanel.h"` と記述しているため、実際のファイル配置（ルート直下か `Engine/2d/` か）を [[ファイル一覧と依存関係]] 側で合わせて確認する。
+> - `ContentBrowserPanel.cpp` は `#include "ContentBrowserPanel.h"` と記述している。実ファイルは `Engine/2d/` にあり、同じフォルダなので解決できる。
 > - `ContentBrowserPanel.h` は `#ifdef USE_IMGUI` 内で `"externals/DebugTxt/imgui.h"` を直接 include している（[[ImGuiManager]] の規約とは若干異なる）。
 > - 下部ステータスバーの `%zu items` は検索フィルタ適用前の `entries_.size()` を表示する。
 > - ディレクトリ再走査のたびに画像ファイルへ `LoadTextureAndCreateSRV` を呼ぶが、`TextureManager` のキャッシュに依存して重複ロードを防ぐ設計。

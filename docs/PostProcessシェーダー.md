@@ -1,6 +1,6 @@
 ---
 tags: [shader, hlsl, postprocess, bloom]
-file: Engine/Shaders/Fullscreen.VS.hlsl / BloomExtract.PS.hlsl / GaussianBlur.PS.hlsl / PostProcess.PS.hlsl
+file: Engine/shaders/Fullscreen.VS.hlsl / Engine/shaders/BloomExtract.PS.hlsl / Engine/shaders/GaussianBlur.PS.hlsl / Engine/shaders/PostProcess.PS.hlsl
 ---
 
 # PostProcessシェーダー
@@ -14,10 +14,15 @@ file: Engine/Shaders/Fullscreen.VS.hlsl / BloomExtract.PS.hlsl / GaussianBlur.PS
 |---|---|---|---|
 | `Engine/Shaders/Fullscreen.VS.hlsl` | `vs_6_0` | ― | 頂点バッファレス（`DrawInstanced(3, 1, 0, 0)`）で全画面三角形を生成 |
 | `Engine/Shaders/BloomExtract.PS.hlsl` | `ps_6_0` | `R16G16B16A16_FLOAT` | ソフトニー付き高輝度抽出 |
-| `Engine/Shaders/GaussianBlur.PS.hlsl` | `ps_6_0` | `R16G16B16A16_FLOAT` | 5 タップ分離ガウスブラー（水平・垂直パスで共用、`b0` は `BlurParams`） |
+| `Engine/Shaders/GaussianBlur.PS.hlsl` | `ps_6_0` | `R16G16B16A16_FLOAT` | 9 タップ分離ガウスブラー（中心1＋左右4組。水平・垂直パスで共用、`b0` は `BlurParams`） |
 | `Engine/Shaders/PostProcess.PS.hlsl` | `ps_6_0` | `R8G8B8A8_UNORM` | 色収差・放射状ブラー・Bloom 合成・ACES トーンマッピング・カラーグレーディング・ビネット・ガンマ補正 |
 
-## `BloomExtract.PS.hlsl`（コード確認済み）
+## `Fullscreen.VS.hlsl`
+`SV_VertexID` だけで画面全体を覆う三角形を作る。
+- `uv = ((id << 1) & 2, id & 2)`
+- `position = (uv.x * 2 - 1, 1 - uv.y * 2, 0, 1)`
+
+## `BloomExtract.PS.hlsl`
 - **入力**: `VSOutput { float4 position : SV_POSITION; float2 texcoord : TEXCOORD0; }`
 - **リソース**:
   - `ConstantBuffer<PostProcessParams> gParams : register(b0);`（C++ `PostProcessParams` と同一の 20 フィールド・80B）
@@ -33,6 +38,21 @@ file: Engine/Shaders/Fullscreen.VS.hlsl / BloomExtract.PS.hlsl / GaussianBlur.PS
   4. 寄与率 `contribution = max(soft, brightness - gParams.bloomThreshold) / max(brightness, 1e-5f)`
   5. `float4(color * max(contribution, 0.0f), 1.0f)` を `SV_TARGET0` へ出力
 
+## `GaussianBlur.PS.hlsl`
+- 1歩の幅: `texelSize * direction * spread`（`direction` で水平・垂直を切り替える）
+- 重み: 中心 `0.2270270`、外側へ `0.1945946` / `0.1216216` / `0.0540540` / `0.0162160`（左右対称）
+
+## `PostProcess.PS.hlsl` の処理順
+`enablePostProcess == 0` なら Scene をサンプルした色をそのまま返す。
+1. 放射状ブラー（中心へ向かう8サンプル）または色収差（中心からの方向へ R / B をずらす）
+2. Bloom 加算
+3. 露出 → ACES トーンマッピング（係数 `2.51 / 0.03 / 2.43 / 0.59 / 0.14`）
+4. 明るさ → コントラスト（`0.5` 基準）→ 彩度（輝度係数 `0.2126 / 0.7152 / 0.0722`）
+5. グレースケール → セピア
+6. ビネット: `1 - pow(saturate(dist * 0.75), max(power, 0.1)) * intensity`
+7. ガンマ: `gamma` が 1 と異なるときだけ `pow(color, 1 / max(gamma, 0.05))`
+
+α は Scene の元サンプルの値を返す。
+
 > [!note]
-> - 以前アップロードされた `BloomExtract.PS_2.hlsl` は `BloomExtract.PS.hlsl` と同一内容。
-> - `Fullscreen.VS.hlsl` / `GaussianBlur.PS.hlsl` / `PostProcess.PS.hlsl` の HLSL 本文は現在コンテキスト外のため、定数・重み・数式などの詳細を追記したい場合は該当 3 ファイルを再添付すること。
+> 出力先は `UNORM`（非 SRGB）で、シェーダー内でも SRGB 変換は行わない。`gamma = 1` ならトーンマッピング後の値がそのまま表示される。

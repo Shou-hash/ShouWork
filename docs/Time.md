@@ -1,6 +1,6 @@
 ---
 tags: [class, engine, time]
-file: Engine/Base/Time.h / Engine/Base/Time.cpp
+file: Engine/base/Time.h / Engine/base/Time.cpp
 ---
 
 # Time

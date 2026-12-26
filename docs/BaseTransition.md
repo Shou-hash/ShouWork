@@ -1,6 +1,6 @@
 ---
 tags: [class, scene, transition, loading]
-file: Engine/Base/BaseTransition.h
+file: Engine/base/BaseTransition.h
 ---
 
 # BaseTransition (ロード演出基盤)
@@ -38,6 +38,9 @@ file: Engine/Base/BaseTransition.h
 1. `BaseTransition` を継承したクラスをアプリ層に作成
 2. `MyGame::Initialize()` の `sceneManager->SetTransition(std::make_unique<MyLoadingTransition>());` を1行差し替える
 3. 必要に応じて呼び出し側で時間を指定: `ChangeScene("GAMEPLAY", { 0.6f, 1.2f, 0.5f });`
+
+> [!warning] Release では演出が表示されない
+> `DefaultFadeTransition` の描画は `USE_IMGUI` 限定。`USE_IMGUI` が未定義の Release ビルドでは、フェードもロード表示も出ない（遷移の時間待ちだけは行われる）。Release でも演出を出すには `DrawSceneOverlay` 側の実装が必要。
 
 > [!note] Windowsマクロ対策
 > ヘッダ先頭（2行目）に `#define NOMINMAX` を定義し、さらにコード内でも `(std::min)` 表記を併用している（プロジェクト設定に `NOMINMAX` を追加すれば include 順依存も防げる）。

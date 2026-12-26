@@ -1,6 +1,6 @@
 ---
 tags: [class, struct, header]
-file: Engine/Base/Common.h
+file: Engine/base/Common.h
 ---
 
 # Common.h の構造体
@@ -80,6 +80,6 @@ classDiagram
 - `#define DIRECTINPUT_VERSION 0x0800` 後に `<dinput.h>`、`"externals/DirectXTex/d3dx12.h"` / `"DirectXTex.h"` を読み込み。
 - `#pragma comment(lib, ...)`: `xaudio2` / `d3dcompiler` / `dxguid` / `Dbghelp` / `dxcompiler` / `d3d12` / `dxgi` / `dinput8`。
 - **`UploadTextureData` の引数型が不一致**（`Common.h` は `ID3D12Resource*`、[[DirectXCommon関数群|DirectXCommon.h/.cpp]] は `Microsoft::WRL::ComPtr<ID3D12Resource>`。C++ では別オーバーロードになるため要整理）。
-- `extern Microsoft::WRL::ComPtr<IDXGIFactory7> dxgiFactory;`（コメント上は実体 `main.cpp`・未添付のため存在有無は要確認。なお `DirectXCommon` クラス自体はメンバ `dxgiFactory_` を保持）。
+- `extern Microsoft::WRL::ComPtr<IDXGIFactory7> dxgiFactory;`（コメント上は実体 `main.cpp` だが、**`main.cpp` を含めどこにも定義が無い**。参照も無いためリンクエラーにはなっていない。なお `DirectXCommon` クラス自体はメンバ `dxgiFactory_` を保持）。
 - `ImguiCode.h` の include は削除（ImGui は [[ImGuiManager]]`.h` を直接 include する）。
 - `DirectXCommon.h` や `LightManger.h` と相互 include 関係（`#pragma once` とセクション順で成立）。

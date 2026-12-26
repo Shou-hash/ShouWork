@@ -1,6 +1,6 @@
 ---
 tags: [shader, hlsl, debug]
-file: Engine/Shaders/DebugLine.VS.hlsl / Engine/Shaders/DebugLine.PS.hlsl
+file: Engine/shaders/DebugLine.VS.hlsl / Engine/shaders/DebugLine.PS.hlsl
 ---
 
 # DebugLineシェーダー

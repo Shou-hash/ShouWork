@@ -35,3 +35,8 @@ classDiagram
   - 各 `RenderMeshInstance` の `WVP`・`World`・`WorldInverseTranspose`（`SceneModelUtils::MakeInverseTranspose`）を毎フレーム更新。
 - **`Draw`**: 全モデルを `ModelDraw::Draw(model.get())`（各インスタンス個別の `wvpData` を使用）で描画。
 - **`DrawInspectorImGui`**: サブメッシュ切替、Visible / Double Sided / Alpha Cutout / BlendMode、Transform、Material・ライティングモード（0〜5: Water 含む）を編集。
+
+> [!warning] 注意点
+> - [[ModelLoader]] のキャッシュにより、同じファイルを2回追加すると**同じ `Model` を共有する**。Transform も共有されるため、2個目を別の場所には置けない。
+> - `RemoveAt` で一覧から消しても、モデルはキャッシュに残る（再追加すると以前の Transform やマテリアルのまま）。
+> - 追加したモデルは [[GameSceneSerializer]] の保存対象外。

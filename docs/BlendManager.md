@@ -1,6 +1,6 @@
 ---
 tags: [class, pso, blend]
-file: Engine/Base/BlendManager.h / Engine/Base/BlendManager.cpp
+file: Engine/base/BlendManager.h / Engine/base/BlendManager.cpp
 ---
 
 # BlendManager

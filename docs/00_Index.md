@@ -12,7 +12,7 @@ aliases:
 ## まず読む
 - [[アーキテクチャ全体像]] ― 層構造とオブジェクトの関係 ✏️
 - [[ファイル一覧と依存関係]] ― どのファイルが何をするか ✏️
-- [[未アップロードのモジュール]] ― コード確認状況
+- [[未アップロードのモジュール]] ― コード確認状況(全コード照合済み)と未使用モジュール一覧 ✏️
 - [[気づき・改善候補]] ― 動作に影響する問題を先頭に ✏️
 
 ## クラス・関数
@@ -20,19 +20,22 @@ aliases:
 | ノート | 役割 |
 |---|---|
 | [[Framework]] | ゲーム全体の骨組み(`Run` / 初期化・終了・RootSignature 8スロット・`Time`/`PostProcessManager`/`DebugDraw`初期化・リサイズ追従)+ アプリ層の `MyGame` |
-| [[SceneManager]] | シーン切り替え(Singleton)+ 遷移ステートマシン + `BaseScene`(共通DockSpace/Viewport・`IsGameKeyboardBlocked`・分割ロードフック) / Factory / `TitleScene` |
+| [[SceneManager]] | シーン切り替え(Singleton)+ 遷移ステートマシン + `BaseScene`(共通DockSpace/Viewport・`IsGameKeyboardBlocked`・分割ロードフック) / Factory |
 | [[BaseTransition]] | シーン切り替え時のロード演出基底クラス + 標準演出 `DefaultFadeTransition` |
 | [[ImGuiManager]] | ImGui(v1.93.1-docking)初期化・DockSpace(`UnityDefault` / `WideEditor` / `FocusScene`)・レイアウト保存(`imgui_editor_layout.ini`)・Multi-Viewport(独立OSウィンドウ対応)・`Console`パネルのドッキング対応・Draw(ReleaseではOFF) |
 | [[DebugConsole]] | スレッドセーフなログコンソール(Singleton)。`Info`/`Warning`/`Error`レベル・自動判定・タイムスタンプ・フィルタ・`OutputDebugStringA`連携・ImGui `Console`ウィンドウ描画 |
 | [[SrvManager]] | SRVヒープの一括管理(最大2048枠・空きインデックス再利用キュー。テクスチャ・Particle・ImGui・SceneオフスクリーンRT・PostProcess・白テクスチャ) ✏️ |
 | [[PostProcessManager]] | ポストプロセス管理(Singleton)。4パス構成(Bloom抽出/H-Blur/V-Blur/合成)・ACESトーンマッピング・ビネット・色収差・ラジアルブラー・カラーグレーディング・プリセット4種(Default/Cyberpunk/Cinematic/Retro)・ImGui制御 |
-| [[DebugDraw]] | デバッグライン描画(Singleton)。最大16384本の`Line`/`Grid`/`Axis`/`Box`/`AABB`/`Sphere`/`Ray`を蓄積し`Render`で一括描画(独自RS・`DebugLine`シェーダー・復帰RS指定可) |
+| [[DebugDraw]] | デバッグライン描画(Singleton)。最大16384本の`Line`/`Grid`/`Axis`/`Box`/`AABB`/`Sphere`/`Ray`を蓄積し`Render`で一括描画(独自RS・`DebugLine`シェーダー・復帰RS指定可)(※現在は `Render` 未呼び出し) |
 
 ### アプリ層（GameScene と責務分離クラス群）
 | ノート                      | 役割                                                                                              |
 | ------------------------ | ----------------------------------------------------------------------------------------------- |
+| [[TitleScene]] | タイトル画面(`BaseScene` 継承)。`monsterBall.png` の2D表示と SPACE での `GAMEPLAY` 遷移 🆕 |
 | [[GameScene]]            | メインゲームシーン(`BaseScene` 継承)。各管理クラスの連携・ショートカット入力・ライフサイクル管理へ集約 ✏️                                   |
-| [[PalaceStage]]          | `ForestCanal_Palace_v2` 静的本体・植物5モデル・水面時間(`M_Water`自動検出)・`FoliageGrowController`管理・木ターゲット座標収集 🆕 |
+| [[PalaceStage]]          | `ForestCanal_Palace_v2` 静的本体・植物5モデル・水面時間(`M_Water`自動検出)・[[FoliageGrowController]]管理・木ターゲット座標収集 🆕 |
+| [[FoliageGrowController]] | 植物5モデルの成長・格納アニメーション(`useSkinning == 2` の頂点シェーダー方式・役割別の生え方・進行度と描画状態の管理) 🆕 |
+| [[Player]] | プレイヤーの移動・ジャンプ・Skill1(種まき)/Skill2(つる移動)・木掴まり・8種GLBアニメのクロスフェード 🆕 |
 | [[GameCameraController]] | `Camera`/`DebugCamera`の3モード切替(`Locked`/`Debug`/`PlayerFollow`)・オービット追従・宮殿フォーカス・カメラImGui 🆕      |
 | [[SceneLighting]]        | 平行光源(`DirectionalLight`)とデフォルト用1×1白テクスチャ(SRV確保・解放含む)の管理 🆕                                      |
 | [[ExtraModelManager]]    | ContentBrowserからD&D追加された任意モデル(`.obj`/`.gltf`/`.glb`)の追加・削除・アニメ/UV/WVP更新・描画・Inspector 🆕         |
@@ -44,11 +47,11 @@ aliases:
 | ノート | 役割 |
 |---|---|
 | [[ContentBrowserPanel]] | `Resources` フォルダのブラウザと `.obj`/`.gltf`/`.glb`・画像のドラッグ&ドロップ送信元(`"CONTENT_BROWSER_ITEM"`) |
-| [[Sprite]] | 2Dスプライト描画(静的初期化・共通RS利用)。アンカー/回転/反転/UV切り抜き・変換/BlendMode/ライティング設定・`LightManger::Bind`およびslot 7ダミーSkinningBuffer対応 |
+| [[Sprite]] | 2Dスプライト描画(静的初期化・共通RS利用)。アンカー/回転/反転/UV切り抜き・変換/BlendMode/ライティング設定・`LightManger::Bind`およびslot 7ダミーSkinningBuffer対応(※現在未使用) |
 | [[LightManager]] | 平行光源(`DirectionalLight`)・点光源(`PointLight`)・スポットライト(`SpotLight`)とカメラ位置のGPUバインド・外部リソース差替え対応・`defaultLightingMode`/`defaultShininess`管理・ImGui制御(実装クラス名: `LightManger`) |
-| [[Particle]] | GPU(Compute Shader)パーティクル・3Dモデル粒子・当たり判定・演出モード0〜5(※現行GameSceneでは未使用) |
-| [[演出モードとEditor]] | モード0〜5・JSONプリセット・ImGui Editor・ホットリロード・当たり判定 |
-| [[マウスと竜巻の操作]] | マウス影響(Sceneビューポート座標変換対応)・左クリック・スペース特殊演出・キー操作一覧 |
+| [[Particle]] | GPU(Compute Shader)パーティクル・3Dモデル粒子・当たり判定・演出モード0〜5(※現在どのシーンからも未使用) |
+| [[演出モードとEditor]] | モード0〜5・JSONプリセット・ImGui Editor・ホットリロード・当たり判定(※Particle 組み込み時の設計メモ) |
+| [[マウスと竜巻の操作]] | マウス影響(Sceneビューポート座標変換対応)・左クリック・スペース特殊演出・キー操作一覧(※Particle 組み込み時の設計メモ) |
 | [[背景と白テクスチャ]] | white1x1.png(未存在時は1×1白テクスチャをメモリ生成。現行GameSceneでは [[SceneLighting]] が管理) |
 | [[ModelLoader]] | `Model` / `RenderMeshInstance` / OBJ・`.glb/.gltf`読込・スキニング/アニメーション更新・連結成分ピボット頂点焼込み結合メッシュ(`LoadClusteredModel`)・行列/UVキャッシュ |
 | [[ModelDraw]] | OBJ/glTF描画 + `mergedInstances`切替 + `doubleSided`/`alphaCutout`別PSO・テクスチャ・Skinning CBV(`slot 7`)のステートキャッシュ + 高速3x3逆転置・`LightManger::Bind`経由のライトバインド |
@@ -61,18 +64,18 @@ aliases:
 | ノート | 役割 |
 |---|---|
 | [[Input]] | キーボード(DirectInput8)+ マウス座標・左ボタン |
-| [[DirectInput]] | ゲームパッド(**実体はXInput**) |
-| [[Sound]] | XAudio2でWAV再生(シングルトン) |
+| [[DirectInput]] | ゲームパッド(**実体はXInput**)。毎フレーム更新されるが現在は値を未使用 |
+| [[Sound]] | XAudio2で音声再生(シングルトン)。WAV解析 + Media Foundation によるデコード |
 
 ### 基盤・数学
 | ノート | 役割 |
 |---|---|
 | [[Time]] | 時間管理(デルタタイム・スパイク防止クランプ・`timeScale`・ポーズ・移動平均FPS・`totalTime`) |
 | [[Matrix4x4]] | 行列・ベクトル計算 |
-| [[Collision]] | 当たり判定ライブラリ(`Sphere`/`AABB`/`Plane`/`Ray`/`Segment`/`Capsule`交差判定・レイキャスト・`InvertMatrix4x4`・`ScreenToWorldRay`) |
+| [[Collision]] | 当たり判定ライブラリ(`Sphere`/`AABB`/`Plane`/`Ray`/`Segment`/`Capsule`交差判定・レイキャスト・`InvertMatrix4x4`・`ScreenToWorldRay`)(※判定関数は現在未使用) |
 | [[DirectXCommon関数群]] | ヒープ/シェーダー/Assimpモデル読込(`LoadModelFile`・右手系→左手系変換・スキニング/アニメ解析) + `DirectXCommon`(オフスクリーンScene RT・`SetSceneDisplaySrvHandle`・`ResizeSwapChain`・GPU待機・60FPS固定・`DebugConsole`連携`Log`) |
 | [[Common構造体]] | Common.h内の共通構造体(`Material::waterTime`/`shininess` / `WorldInverseTranspose` / `CameraForGPU` / `PointLight` / `SpotLight` + スキニング・アニメーション・埋め込みテクスチャ用構造体 / `nlohmann/json`変換マクロ) ✏️ |
-| [[WinApp]] | ウィンドウ生成・メッセージ処理・クラッシュダンプ |
+| [[WinApp]] | ウィンドウ生成・メッセージ処理・リサイズ検知(`ConsumeResize`)・クラッシュダンプ |
 | [[ConvertString]] | string ⇔ wstring (UTF-8) |
 | [[ResourceObject]] | COM用自作スマートポインタ(未使用) |
 | [[nlohmann_json]] | JSONライブラリ(`save_data.json` / `particle_presets.json`) |
@@ -91,8 +94,8 @@ aliases:
 - [[フレームループ]] ✏️ 更新(分割後の `GameScene::Update` 反映)
 - [[描画フロー]] ✏️ 更新(分割後の `GameScene::Draw` 反映)
 - [[カメラと座標変換]] ✏️ 更新(`Camera` / `GameCameraController` 3モード対応・`SceneModelUtils` 反映)
-- [[OBJ読み込みフロー]]
-- [[テクスチャアップロード]]
+- [[OBJ読み込みフロー]] ✏️ 更新(`LoadModelFile`・glTF/GLB・埋め込みテクスチャ対応を反映)
+- [[テクスチャアップロード]] ✏️ 更新(`SrvManager` 経由の確保・色空間の説明を訂正)
 
 ## メモ
 - [[気づき・改善候補]] ✏️

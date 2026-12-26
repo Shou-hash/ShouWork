@@ -19,3 +19,6 @@ file: SceneModelUtils.h
 - [[PalaceStage]]：`palaceStatic_` の UV キャッシュ更新
 - [[GameScene]]：`player_.GetBaseModel()` の UV キャッシュ更新
 - [[ExtraModelManager]]：D&D 追加モデルの UV 更新および `WorldInverseTranspose` 算出
+
+> [!note] 重複実装
+> 同じ 3×3 逆転置行列の計算が [[ModelDraw]] と [[Player]] の無名名前空間にもある。共通化するならこの `MakeInverseTranspose` が候補。

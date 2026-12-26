@@ -1,6 +1,6 @@
 ---
 tags: [class, directx12, utility, assimp]
-file: Engine/Base/DirectXCommon.h / Engine/Base/DirectXCommon.cpp
+file: Engine/base/DirectXCommon.h / Engine/base/DirectXCommon.cpp
 ---
 
 # DirectXCommon 関数群
@@ -26,7 +26,7 @@ file: Engine/Base/DirectXCommon.h / Engine/Base/DirectXCommon.cpp
 | `CreateDepthStenciTextureResource` | Depth 用 (**`D32_FLOAT`**) | 綴り `Stenci` / ⚠未使用（クラス本体は `D24_UNORM_S8_UINT`） |
 | `GetCPU/GPUDescriptorHandle(heap,size,index)` | index 番目のハンドル計算 | クラス内 RTV/DSV 計算で使用 |
 | `LoadModelFile(dir,file)` | **Assimp** で OBJ/glTF/GLB → `ModelData` | 下記詳細・[[OBJ読み込みフロー]] |
-| `LoadObjFile(dir,file)` | `LoadModelFile` へのラッパー | [[ModelLoader]] から使用 |
+| `LoadObjFile(dir,file)` | `LoadModelFile` へのラッパー | ⚠未使用（[[ModelLoader]] は `LoadModelFile` を直接呼ぶ） |
 | `LoadMaterialTemplateFile(dir,file)` | MTL → `MaterialData` | 最初の `map_Kd` のみ（⚠現在未使用） |
 | `UploadTextureData(ComPtr,mip,device,cmdList)` | GPU コピー方式の転送 | 中間 `UPLOAD` リソースを `ComPtr` で返す（⚠未使用） |
 
@@ -69,7 +69,7 @@ file: Engine/Base/DirectXCommon.h / Engine/Base/DirectXCommon.cpp
 
 > [!warning] 確認ポイント
 > - **`sceneRtvHandle_` フォーマット不一致**: `clearValue.Format`（とコメント）が `UNORM_SRGB` なのに対し、`rtvDesc.Format` は `UNORM`。[[Framework]] は [[BlendManager]] へ `UNORM_SRGB` を渡しているため一致確認が必要。
-> - **SRV ヒープ上限 128** でテクスチャ・ImGui・Scene RT・PostProcess 等をすべて共有している。
+> - 旧 SRV ヒープ（**128 個**）は残っているが SRV の確保には使われない。テクスチャ・ImGui・Scene RT・PostProcess 等は [[SrvManager]] の 2048 枠を共有する。
 > - 単一 `commandAllocator_` を毎フレーム Fence 待機で再利用しているため CPU/GPU 並列実行は行われていない。
 
 `Framework` が `unique_ptr<DirectXCommon>` で所有 → [[Framework]]

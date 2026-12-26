@@ -5,7 +5,7 @@ file: SceneLighting.h / SceneLighting.cpp
 
 # SceneLighting
 
-← [[00_Index]] | 関連: [[GameScene]] [[LightManager]] [[SrvManager]] [[TextureManager]] [[GameSceneSerializer]]
+← [[00_Index]] | 関連: [[GameScene]] [[LightManager]] [[ModelLoader]] [[SrvManager]] [[TextureManager]] [[GameSceneSerializer]]
 
 [[GameScene]] から分離された**平行光源（`DirectionalLight`）とデフォルト用 1×1 白テクスチャ**の管理クラス（アプリ層）。
 
@@ -42,3 +42,6 @@ classDiagram
 - **平行光源初期化**: 既定値は `color = {1.0, 0.98, 0.92, 1.0}`、`direction = {0.35, -0.85, 0.35}`、`intensity = 1.2`。リソースは `ModelDraw::Initialize` 経由で `LightManger` の外部平行光源スロットへ渡される。
 - **`Update`**: `uiLightDirection_` を正規化して `directionalLightData_->direction` へ反映（長さ 0 付近は `{0, -1, 0}` にフォールバック）。
 - **`Finalize`**: メモリ生成した白テクスチャの SRV（`whiteSrvIndex_ != UINT32_MAX`）を `srvManager_->Free()` で解放し、各種リソースをリセット。
+
+> [!warning] 白テクスチャの解放とモデルキャッシュ
+> `white1x1.png` が無い環境では、`Finalize` で白テクスチャの SRV を解放しても、[[ModelLoader]] のキャッシュに残ったモデルが古いハンドルを持ち続ける。シーンへ入り直すと、別のテクスチャが表示される恐れがある。画像がある通常の環境では、[[TextureManager]] が終了まで保持するため起きない。

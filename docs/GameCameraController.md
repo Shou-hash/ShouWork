@@ -5,7 +5,7 @@ file: GameCameraController.h / GameCameraController.cpp
 
 # GameCameraController
 
-← [[00_Index]] | 関連: [[GameScene]] [[Camera]] [[DebugCamera]] [[GameSceneSerializer]] [[カメラと座標変換]]
+← [[00_Index]] | 関連: [[GameScene]] [[Player]] [[Camera]] [[DebugCamera]] [[GameSceneSerializer]] [[カメラと座標変換]]
 
 [[GameScene]] のカメラ制御を担当するクラス（アプリ層）。[[Camera]] と [[DebugCamera]] を内包し、**`Tab` キーで 3 つのカメラモードを循環切替**する。
 
@@ -52,3 +52,8 @@ classDiagram
   - ズーム: `Q` / `E` キー（`zoomSpeed = 12.0`）またはマウスホイール
   - クランプ: `pitch ∈ [-0.35, 1.25]`、`distance ∈ [3.0, 30.0]`、注視点オフセット `{0, 1.6, 0}`
   - 算出した位置を `camera_.SetTranslate()` → `camera_.LookAt(target)` で反映。
+- **`CycleMode`**: `PlayerFollow` へ入るとき、追従カメラの `yaw` をプレイヤーの向きに合わせる。`pitch`（初期 `0.28`）と `distance`（初期 `10`）は前回の値を維持する。
+- **`DrawImGui`**: モード切替ボタン、Far Clip（100〜20000。`SetFarClip` で両カメラへ反映）、宮殿フォーカス。
+
+> [!warning] Release ではマウス操作が効かない
+> 右ドラッグ（係数 `0.006`）とホイール（係数 `1.5`）は `ImGuiIO` から読むため `USE_IMGUI` 限定。Release では矢印キーと `Q` / `E` だけが使える。

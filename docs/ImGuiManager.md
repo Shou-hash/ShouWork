@@ -50,4 +50,8 @@ ImGui（**`v1.93.1-docking`**）の初期化・フレーム受付・DockSpace �
 ## USE_IMGUI (Release での無効化)
 - `ImGuiManager.h` が `USE_IMGUI` のときだけ `externals/DebugTxt/imgui*.h` を include。**ImGui を使うファイルは必ず `ImGuiManager.h` を include** し、使用箇所を `#ifdef USE_IMGUI` で囲む。
 - `USE_IMGUI` 未定義のビルドでは各関数が空になる（`renderPlatformWindows` 等は `(void)` で警告回避）。
-- ※既存メモ由来（プロジェクト設定 / `WinApp` 未添付）: Debug / Development のみ定義し Release から `DebugTxt.lib` を除外、`WinApp` の `ImGui_ImplWin32_WndProcHandler` も `USE_IMGUI` で囲み、`ImguiCode.h/.cpp` は廃止。
+- `DirectXGame.vcxproj` で `USE_IMGUI` を定義しているのは Debug / Development のみ。[[WinApp]] の `ImGui_ImplWin32_WndProcHandler` も `USE_IMGUI` で囲まれている。`ImguiCode.h/.cpp` は廃止。
+- DPI 対応（`ImGui_ImplWin32_EnableDpiAwareness()`）はウィンドウ生成前の `WinApp::Initialize` でも呼ばれる。
+
+> [!warning] Release も `DebugTxt.lib` をリンクしている
+> 以前は Release から除外していたとメモしていたが、現在の `DirectXGame.vcxproj` は Debug / Release / Development の3構成すべてで `AdditionalDependencies` に `DebugTxt.lib` を含む。

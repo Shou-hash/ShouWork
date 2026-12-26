@@ -5,9 +5,9 @@ file: PalaceStage.h / PalaceStage.cpp
 
 # PalaceStage
 
-← [[00_Index]] | 関連: [[GameScene]] [[ModelLoader]] [[ModelDraw]] [[SceneModelUtils]] [[GameSceneSerializer]]
+← [[00_Index]] | 関連: [[GameScene]] [[FoliageGrowController]] [[Player]] [[ModelLoader]] [[ModelDraw]] [[SceneModelUtils]] [[GameSceneSerializer]]
 
-`ForestCanal_Palace_v2` ステージ一式（静的本体＋植物 5 パーツ）の読み込み・水面アニメーション・植物成長コントローラ（`FoliageGrowController`）・木ターゲット座標収集・ImGui 編集を担当するクラス（アプリ層）。
+`ForestCanal_Palace_v2` ステージ一式（静的本体＋植物 5 パーツ）の読み込み・水面アニメーション・植物成長コントローラ（[[FoliageGrowController]]）・木ターゲット座標収集・ImGui 編集を担当するクラス（アプリ層）。
 
 ## クラス図
 ```mermaid
@@ -49,7 +49,12 @@ classDiagram
 ## 主な処理
 - **`Update(dt)`**: `waterTime_` を加算して `enableLighting == 5` のマテリアルへ書き込み → `foliage_.Update(dt)` → `SceneModelUtils::UpdateModelUV(palaceStatic_)`。
 - **`CollectTreeTargets()`**: `treeBark_->foliagePivots` を `transform_` のワールド行列で変換し、プレイヤーのスキル／演出等へ渡す木ターゲット座標配列を生成。
-- **`GrowFoliageIfHidden()`**: 植物が非表示状態なら成長アニメーションを発火（`Player` の Skill1 コールバックから呼ばれる）。
+- **`GrowFoliageIfHidden()`**: 植物が非表示状態なら成長アニメーションを発火（[[Player]] の Skill1 コールバックから呼ばれる）。
 
 > [!note] `waveOrigin` の算出
 > `Initialize` では `treeBark_->instances` の `pivot` 平均で `waveOrigin` を更新しようとしているが、現行 `ModelLoader::LoadClusteredModel` は `mergedInstances`＋`foliagePivots` 方式のため `instances` が空になり、既定値 `{13.38f, 0.0f, -25.08f}` が使われる（`foliagePivots` から平均を取る形へ統一可能）。
+
+> [!warning] 注意点
+> - **水面の描画順**: 半透明の水面を含む `palaceStatic_` を最初に描き、深度も書き込むため、水面越しの植物は隠れる → [[描画フロー]]
+> - `LoadClusteredModel` に渡す最大クラスタ数（32 / 36）は現在無視される → [[ModelLoader]]
+> - `CollectTreeTargets()` は毎フレーム新しい `vector` を作る（[[GameScene]] が毎フレーム呼ぶ）。

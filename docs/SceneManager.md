@@ -1,11 +1,11 @@
 ---
 tags: [class, scene, singleton, factory]
-file: Engine/Base/SceneManager.h / Engine/Base/SceneManager.cpp（他クラスは未添付・既存メモ継承）
+file: Engine/base/SceneManager.h / Engine/base/SceneManager.cpp / Engine/base/BaseScene.h / Engine/base/AbstractSceneFactory.h / SceneFactory.h / SceneFactory.cpp
 ---
 
 # シーン管理 (SceneManager / Factory / BaseScene)
 
-← [[00_Index]] | 関連: [[Framework]] [[BaseTransition]] [[GameScene]] [[ImGuiManager]] [[フレームループ]]
+← [[00_Index]] | 関連: [[Framework]] [[BaseTransition]] [[TitleScene]] [[GameScene]] [[ImGuiManager]] [[フレームループ]]
 
 シーンは**名前の文字列**で切り替える。現在のシーン: `"TITLE"` / `"GAMEPLAY"`。
 `SceneManager` はシーンの所有・切り替えに加えて、**遷移ステートマシン（ロード演出の進行）**と**全シーン共通のエディタ基盤呼び出し**を担当する。
@@ -123,24 +123,26 @@ sequenceDiagram
 `Framework::Initialize()` で渡される最新メンバー:
 `winApp` / `dxCommon` / `srvManager` / `dxcUtils` / `dxcCompiler` / `dxcIncludeHandler` / `rootSignature` / **`input` / `gamePad` / `sound`**（`Framework` 所有物への生ポインタ）。
 
-### `SceneViewportState` ※既存メモ由来（`BaseScene.h` 未添付）
-`BaseScene` が全シーン共通で描画する `Scene` ビューポートパネルの状態（`isHovered` / `isFocused` / `imageMin[2]` / `imageSize[2]`）。
+### `SceneViewportState`
+`BaseScene` が全シーン共通で描画する `Scene` ビューポートパネルの状態（`isHovered` / `isFocused` / `imageMin[2]` 既定 `{0, 0}` / `imageSize[2]` 既定 `{1280, 720}`）。
 - ビューポート上の座標変換（独立OSウィンドウ切り出し時も対応）
 - `BaseTransition::DrawViewportOverlay()` の描画領域計算
 に利用される。
 
-## BaseScene 共通エディタ基盤 ※既存メモ由来（`BaseScene.h` 未添付）
+## BaseScene 共通エディタ基盤
 全シーンが `BaseScene` を継承するだけで以下を自動で備える：
 - `BeginEditorFrame()`: `ImGuiManager::BeginEditorDockSpace`（File / Window / Layout / Tools メニュー）と `Scene` ビューポートパネル（レターボックス維持・タブ化・分割・独立OSウィンドウ外出し対応）を描画
 - 拡張フック: 必要なシーンだけ `OnDrawFileMenu()` / `OnDrawWindowMenu()` / `OnDrawEditorPanels()` をオーバーライドする
-- `IsGameKeyboardBlocked()`: DockSpace環境向けに、文字入力中・ドラッグ中・ポップアップ中のみキーボードをブロックする共通判定
+- `IsGameKeyboardBlocked()`: DockSpace環境向けに、文字入力中・ドラッグ中・ポップアップ中のみキーボードをブロックする共通判定（`WantTextInput || IsAnyItemActive() || IsPopupOpen(任意)`。`USE_IMGUI` 未定義なら常に `false`）
+- メニュー構成: File / Window（`Scene` 表示切替＋シーン固有項目）/ Layout（Unity Default / Wide Editor / Focus Scene / Save Layout）/ Tools（ImGui Demo Window）
+- `showSceneViewport_` / `showDemoWindow_` / `resetDockLayout_` / `layoutPreset_` は `inline static` なので、シーンを切り替えても維持される
 - `WaitForGPU()`: シーン切り替えや終了前の GPU 完了待機
 
 ## 各シーン
 | シーン | 内容 | 遷移 |
 |---|---|---|
-| `TitleScene` ※既存メモ由来 | [[ModelLoader]] の `plane` で画面中央に `monsterBall.png` を表示(2D正射影・ライティングなし)。ドッキング対応の `Toolbar` / `Inspector` パネルでロゴの位置・サイズ・色(Tint)を編集可能 | **SPACE** または UIボタン → `"GAMEPLAY"` |
-| [[GameScene]] | **`ForestCanal_Palace_v2`＋植物成長アニメ（`FoliageGrowController`）＋`Player_v2`（`Player.glb`）**＋Unity風ドッキングエディタ (`Toolbar` / `Hierarchy` / `Inspector` / `Content Browser` / `Console`) | **ESC** → `"TITLE"` |
+| [[TitleScene]] | [[ModelLoader]] の `plane` で画面中央に `monsterBall.png` を表示(2D正射影・ライティングなし)。ドッキング対応の `Toolbar` / `Inspector` パネルでロゴの位置・サイズ・色(Tint)を編集可能 | **SPACE** または UIボタン → `"GAMEPLAY"` |
+| [[GameScene]] | **`ForestCanal_Palace_v2`＋植物成長アニメ（[[FoliageGrowController]]）＋[[Player]]（8種GLBアニメ）**＋Unity風ドッキングエディタ (`Toolbar` / `Hierarchy` / `Inspector` / `Content Browser` / `Console`) | **ESC** → `"TITLE"` |
 
 ## 新しいシーンを足す手順
 1. `BaseScene` を継承したクラスを作る（`using BaseScene::BaseScene;` でコンストラクタ継承）
@@ -153,8 +155,9 @@ sequenceDiagram
 > [!note] 仕様・ガード
 > - `ChangeScene` は遷移中・即時切替予約中なら二重呼び出しを無視する（`sceneFactory_` 必須の `assert` あり）。
 > - 旧シーン解放前に `WaitForGPU()` を必ず挟むため、GPU使用中のリソース破棄を防げる。
-> - `GetSafeDeltaTime()` は `Time::GetDeltaTime()` ではなく **`ImGui::GetIO().DeltaTime`** を `[0, 1/30]` 秒にクランプ（ImGui 未初期化時は `1/60`）。
+> - `GetSafeDeltaTime()` は `Time::GetDeltaTime()` ではなく **`ImGui::GetIO().DeltaTime`** を `[0, 1/30]` 秒にクランプ（ImGui 未初期化時と、`USE_IMGUI` 未定義の Release では常に `1/60`）。
+> - `SceneFactory::CreateScene` は `"TITLE"` / `"GAMEPLAY"` 以外の名前に `nullptr` を返す。`SceneManager` は `assert(nextScene_)` で止まる。
 > - `SceneManager.cpp` は `#include "SceneManager.h"`（相対パス風）となっており、`BaseScene.h` 経由で ImGui ヘッダが見える前提。
-> - 既存メモにあった「各シーンの `Initialize` で `input_->Update()` を 1 回呼ぶ」対策は、最新 `GameScene::Initialize()` では呼ばれていない（`Framework::Update()` が共通 `input_` を毎フレーム更新）。
-> - `Sound::Initialize` は 2 回目以降何もしない前提（`Sound` 本体未添付・既存メモ由来）。
+> - 既存メモにあった「各シーンの `Initialize` で `input_->Update()` を 1 回呼ぶ」対策は、最新 `GameScene::Initialize()` では呼ばれていない（`Framework::Update()` が共通 `input_` を毎フレーム更新）。[[TitleScene]] は自前の `Input` を持ち、`Initialize` 内で1回 `Update()` する。
+> - `Sound::Initialize` は 2 回目以降何もしない（`xAudio2_` 作成済みなら return）。現在の呼び出し元は `Framework::Initialize` のみ。
 > - `SceneManager` は Singleton だが、解放は `Framework::Finalize` から `Finalize()` を明示的に呼ぶ。

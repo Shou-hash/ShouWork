@@ -1,11 +1,11 @@
 ---
 tags: [class, math, collision]
-file: Engine/Math/Collision.h / Engine/Math/Collision.cpp
+file: Engine/math/Collision.h / Engine/math/Collision.cpp
 ---
 
 # Collision (当たり判定ライブラリ)
 
-← [[00_Index]] | 関連: [[Matrix4x4]] [[DebugDraw]] [[GameScene]] [[気づき・改善候補]]
+← [[00_Index]] | 関連: [[Matrix4x4]] [[DebugDraw]] [[Particle]] [[気づき・改善候補]]
 
 `namespace Collision` にまとめたプリミティブ定義・交差判定・レイキャスト・逆行列/レイ生成ユーティリティ。
 
@@ -52,4 +52,6 @@ file: Engine/Math/Collision.h / Engine/Math/Collision.cpp
 > - `Segment` 構造体は定義されているが、`Segment` を直接引数に取る `IsHit` / `Raycast` オーバーロードは現時点で未実装。
 > - `RaycastAABB` でレイの始点が AABB 内部にある場合、`tMin = 0` のまま `hitAxis == -1` となり、`hit = true` だが `normal` は既定値 `{0, 1, 0}` になる。
 > - `Plane::normal` がゼロベクトルの場合、`IsHit(Sphere, Plane)` は `\|-distance\| <= radius` と評価されるため、有効な法線を渡す前提。
-> - `InvertMatrix4x4` は余因子展開のため、対角成分が 0 の回転行列でも動作する（[[Matrix4x4]] の `Inverse` や `GameScene` 内ローカル実装との整理候補）。
+> - `InvertMatrix4x4` は余因子展開のため、対角成分が 0 の回転行列でも動作する（[[Matrix4x4]] の `Inverse` との整理候補）。
+> - 使っているのは [[DebugDraw]] の `DrawAABB` が受け取る `Collision::AABB` 型だけで、判定関数はどこからも呼ばれていない。
+> - [[Particle]] の `Particle.h` にもグローバルの `struct AABB` があるが、`Collision::AABB` とは別の型。

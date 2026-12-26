@@ -130,5 +130,5 @@ H-Blur と V-Blur の間で GPU-CPU 上書き競合を避けるため、`paramsR
 > - **リサイズ用再生成メソッドなし**: `width_` / `height_` は `Initialize()` 時の `WinApp::kWindowWidth` / `kWindowHeight` で固定されている。
 > - **`ExecuteToCurrentRenderTarget()` は Bloom パスを実行しない**: Release 等で Bloom を使う場合は呼び出し前に `PrepareBloom()` が必要。
 > - **`enableBloom == 0` / `enablePostProcess == 0` 時も Pass 4 は実行**: `t1` には `bloomBlurVSrvGPU_` がバインドされたままとなり、無効化は `PostProcess.PS.hlsl` 側の分岐に依存する。
-> - **SRGB フォーマット**: `outputTex_` は `DXGI_FORMAT_R8G8B8A8_UNORM`（非 SRGB）。最終出力の色空間は `PostProcess.PS.hlsl` 側のガンマ補正・ImGui 経由表示とあわせて要確認。
+> - **SRGB フォーマット**: `outputTex_` は `DXGI_FORMAT_R8G8B8A8_UNORM`（非 SRGB）。`PostProcess.PS.hlsl` も SRGB 変換を行わず、`gamma` が 1 以外のときだけ `pow` で補正する → [[PostProcessシェーダー]]
 > - **`SetSceneDisplaySrvHandle`**: `Finalize()` ではクリアするが、`Initialize()` 内では登録しない（呼び出し元で登録する構成）。

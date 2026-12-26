@@ -6,7 +6,7 @@ tags: [shader, rootsignature, cbv]
 
 ← [[00_Index]] | 関連: [[Framework]] [[LightManager]] [[ModelDraw]] [[Object3d_VS]] [[Object3d_PS]] [[PostProcessManager]] [[DebugDraw]] [[Particle]] [[描画フロー]]
 
-`Framework::CreateRootSignature` で作る共通ルートシグネチャ (**計8スロット**)。`MyGame::Draw` が毎フレーム `SetGraphicsRootSignature` する（既存メモ由来）。`Particle` / `PostProcessManager` / `DebugDraw` はそれぞれ専用の RootSignature を持つ。
+`Framework::CreateRootSignature` で作る共通ルートシグネチャ (**計8スロット**)。`MyGame::Draw` が毎フレーム `SetGraphicsRootSignature` する。`Particle` / `PostProcessManager` / `DebugDraw` はそれぞれ専用の RootSignature を持つ。
 
 ## 共通ルートシグネチャ（8スロット / `ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT`）
 | Index | 種別 | 可視性 | レジスタ | HLSL | C++側 |
@@ -24,12 +24,16 @@ tags: [shader, rootsignature, cbv]
 > [!tip] b0 / b1 が2つあるのは問題ない
 > 頂点シェーダー (`b0`=WVP / `b1`=Skinning) とピクセルシェーダー (`b0`=Material / `b1`=DirectionalLight) は**可視性が別**なので衝突しない。
 
-## 独自ルートシグネチャ ※既存メモ由来（C++ 未添付のため詳細要再確認）
-| モジュール | 確認済みレジスタ | 備考 |
+## 独自ルートシグネチャ
+| モジュール | ルートパラメータ | サンプラー |
 |---|---|---|
-| [[PostProcessManager]] | `b0` / `t0` / `t1` | Bloom抽出・ブラー・合成用。詳細はコード再確認時に追記 |
-| [[DebugDraw]] | `b0` (`row_major float4x4 gViewProjection`) | 描画後に復帰RSを指定可能 |
-| [[Particle]] | Graphics / Compute 専用RS | 粒バッファ SRV/UAV (`u0`)・ヒットカウンタ UAV (`u1`) 等 |
+| [[PostProcessManager]] | `[0]` CBV `b0` (PS) / `[1]` SRV `t0` (PS) / `[2]` SRV `t1` (PS) | `s0` Linear / Clamp |
+| [[DebugDraw]] | `[0]` CBV `b0` (VS)。描画後に復帰RSを指定可能 | なし |
+| [[Particle]] Graphics | `[0]` CBV `b0` (PS) / `[1]` SRV `t0` (VS・粒バッファ) / `[2]` SRV `t0` (PS・テクスチャ) | `s0` Linear / Wrap |
+| [[Particle]] Compute | `[0]` CBV `b0` / `[1]` UAV `u0`（粒）/ `[2]` UAV `u1`（ヒット数） | なし |
+
+> [!note] TitleScene は共通 RS に直接バインドする
+> [[TitleScene]] は [[ModelDraw]] / `LightManger` を使わず、`[0]`〜`[7]` を自分で設定する。`[4]` `[5]` `[6]` はゼロ埋め 256B のダミー、`[7]` は `useSkinning = 0` のダミー。
 
 ## 描画時のセット (`ModelDraw::Draw` の実コードパターン)
 ```cpp
