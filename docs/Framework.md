@@ -1,13 +1,13 @@
 ---
 tags: [class, engine, framework]
-file: Engine/Base/Framework.h / Engine/Base/Framework.cpp / MyGame.h / MyGame.cpp / main.cpp
+file: Engine/base/Framework.h / Engine/base/Framework.cpp / MyGame.h / MyGame.cpp / main.cpp
 ---
 
 # Framework / MyGame
 
 ← [[00_Index]] | 関連: [[SceneManager]] [[BaseTransition]] [[ImGuiManager]] [[SrvManager]] [[LightManager]] [[PostProcessManager]] [[DebugDraw]] [[DebugConsole]] [[Time]] [[初期化フロー]] [[フレームループ]] [[描画フロー]]
 
-ゲーム全体の骨組み。**エンジン層の `Framework`** と、それを継承する**アプリ層の `MyGame`** に分かれている。`main.cpp` は `std::make_unique<MyGame>()` → `game->Run()` だけの最小構成（`main.cpp` の記述のみ既存メモ由来・C++ 未添付）。
+ゲーム全体の骨組み。**エンジン層の `Framework`** と、それを継承する**アプリ層の `MyGame`** に分かれている。`main.cpp` は `std::make_unique<MyGame>()` → `game->Run()` だけの最小構成（`main.cpp` の記述は既存メモ由来 ※未確認）。
 
 ```mermaid
 classDiagram
@@ -91,6 +91,7 @@ StaticSampler は `s0` / Pixel（`MIN_MAG_MIP_LINEAR` / `WRAP` / `COMPARISON_FUN
 > [!warning] 終了順・未呼び出し・リサイズ伝搬・フォーマット不整合
 > - **`BlendManager::Finalize()` が `dxCommon_->WaitForGPU()` より前に呼ばれている**。GPU が PSO を参照中の破棄を避けるなら `WaitForGPU()` を先頭へ移動する方が安全。
 > - `Sound` の終了関数はコメントのみで未呼び出し（`sound_ = nullptr` のみ）。
+> - `rootSignature_` / `dxcUtils_` / `dxcCompiler_` / `dxcIncludeHandler_`（いずれも `ComPtr`）は `Finalize()` で `Reset()` されず、`Framework` のデストラクタで解放される。つまり `dxCommon_->Finalize()` と `CoUninitialize()` より後の解放になる。
 > - `ResizeSwapChain()` はスワップチェーンとメイン用深度バッファのみ再生成しており、オフスクリーン Scene RT / 深度や `PostProcessManager` へのリサイズ伝搬は `Framework::Update()` にも `ResizeSwapChain()` にも含まれない。
 > - **`BlendManager::Initialize` へ `R8G8B8A8_UNORM_SRGB` を渡しているのに対し、[[DirectXCommon関数群|DirectXCommon]] の `sceneRenderTarget_` は `TYPELESS`（クリア値は `UNORM_SRGB`）・RTV/SRV は `R8G8B8A8_UNORM` で生成されている**（コメント上は「RTV=SRGB / SRV=UNORM 両立のため TYPELESS」となっており、RTV 側とのフォーマット不整合がある）。
 
@@ -124,4 +125,4 @@ StaticSampler は `s0` / Pixel（`MIN_MAG_MIP_LINEAR` / `WRAP` / `COMPARISON_FUN
 アプリ層 → エンジン層の依存だけ。`Framework` は `MyGame` も各シーンも include しない(依存性逆転)。
 
 > [!note] 現在の配置
-> `Framework` は `Engine/Base/`、`MyGame` / `SceneFactory` / `TitleScene` / `GameScene` は `.slnx` と同じ階層（`SceneFactory` / `TitleScene` / `main.cpp` の配置は C++ 未添付のため既存メモ由来）。
+> `Framework` は `Engine/base/`（`#include` の表記は `Engine/Base/`）、`MyGame` / `SceneFactory` / `TitleScene` / `GameScene` は `.slnx` と同じ階層（`SceneFactory` / `TitleScene` / `GameScene` / `main.cpp` の配置は既存メモ由来 ※未確認）。
