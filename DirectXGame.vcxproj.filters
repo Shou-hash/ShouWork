@@ -1,293 +1,369 @@
 ﻿<?xml version="1.0" encoding="utf-8"?>
 <Project ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
-  <ItemGroup>
-    <Filter Include="ソース ファイル">
-      <UniqueIdentifier>{4FC737F1-C7A5-4376-A066-2A32D752A2FF}</UniqueIdentifier>
-      <Extensions>cpp;c;cc;cxx;c++;cppm;ixx;def;odl;idl;hpj;bat;asm;asmx</Extensions>
-    </Filter>
-    <Filter Include="ヘッダー ファイル">
-      <UniqueIdentifier>{93995380-89BD-4b04-88EB-625FBE52EBFB}</UniqueIdentifier>
-      <Extensions>h;hh;hpp;hxx;h++;hm;inl;inc;ipp;xsd</Extensions>
-    </Filter>
-    <Filter Include="リソース ファイル">
-      <UniqueIdentifier>{67DA6AB6-F800-4c08-8B7A-83BB121AAD01}</UniqueIdentifier>
-      <Extensions>rc;ico;cur;bmp;dlg;rc2;rct;bin;rgs;gif;jpg;jpeg;jpe;resx;tiff;tif;png;wav;mfcribbon-ms</Extensions>
-    </Filter>
-    <Filter Include="imgui">
-      <UniqueIdentifier>{9f1ff70d-4375-4e09-8b73-69038d686b5c}</UniqueIdentifier>
-    </Filter>
-    <Filter Include="Engine">
-      <UniqueIdentifier>{478fb002-3e5f-4a1c-af1d-17b8803b0632}</UniqueIdentifier>
-    </Filter>
-    <Filter Include="Engine\2d">
-      <UniqueIdentifier>{00716f22-f890-4bc6-82bd-f2a6c7dfff07}</UniqueIdentifier>
-    </Filter>
-    <Filter Include="Engine\math">
-      <UniqueIdentifier>{72179090-0ae4-4c34-9c23-97dd7e141cc3}</UniqueIdentifier>
-    </Filter>
-    <Filter Include="Engine\3d">
-      <UniqueIdentifier>{ad651a11-4ab1-4f6c-959f-8f9336780cdc}</UniqueIdentifier>
-    </Filter>
-    <Filter Include="Engine\input">
-      <UniqueIdentifier>{f85d3a4c-f28c-4325-a62d-0d0ba6caecf6}</UniqueIdentifier>
-    </Filter>
-    <Filter Include="Engine\andio">
-      <UniqueIdentifier>{fc32f0bc-d437-4074-be2a-9c0c623c61ae}</UniqueIdentifier>
-    </Filter>
-    <Filter Include="Engine\shaders">
-      <UniqueIdentifier>{bcc9c742-a6f9-49b4-9e6f-10fad16d9daf}</UniqueIdentifier>
-    </Filter>
-    <Filter Include="Engine\bese">
-      <UniqueIdentifier>{801f7624-113d-4036-9694-9b9d3a12191e}</UniqueIdentifier>
-    </Filter>
-  </ItemGroup>
-  <ItemGroup>
-    <ClCompile Include="main.cpp">
-      <Filter>ソース ファイル</Filter>
-    </ClCompile>
-    <ClCompile Include="GameScene.cpp">
-      <Filter>ソース ファイル</Filter>
-    </ClCompile>
-    <ClCompile Include="MyGame.cpp">
-      <Filter>ソース ファイル</Filter>
-    </ClCompile>
-    <ClCompile Include="TitleScene.cpp">
-      <Filter>ソース ファイル</Filter>
-    </ClCompile>
-    <ClCompile Include="SceneFactory.cpp">
-      <Filter>ソース ファイル</Filter>
-    </ClCompile>
-    <ClCompile Include="Engine\2d\ImGuiManager.cpp">
-      <Filter>ソース ファイル</Filter>
-    </ClCompile>
-    <ClCompile Include="Engine\2d\TextureManager.cpp">
-      <Filter>ソース ファイル</Filter>
-    </ClCompile>
-    <ClCompile Include="Engine\3d\DebugCamera.cpp">
-      <Filter>ソース ファイル</Filter>
-    </ClCompile>
-    <ClCompile Include="Engine\3d\ModelDraw.cpp">
-      <Filter>ソース ファイル</Filter>
-    </ClCompile>
-    <ClCompile Include="Engine\3d\ModelLoader.cpp">
-      <Filter>ソース ファイル</Filter>
-    </ClCompile>
-    <ClCompile Include="Engine\audio\Sound.cpp">
-      <Filter>ソース ファイル</Filter>
-    </ClCompile>
-    <ClCompile Include="Engine\base\BlendManager.cpp">
-      <Filter>ソース ファイル</Filter>
-    </ClCompile>
-    <ClCompile Include="Engine\base\ConvertString.cpp">
-      <Filter>ソース ファイル</Filter>
-    </ClCompile>
-    <ClCompile Include="Engine\base\DirectXCommon.cpp">
-      <Filter>ソース ファイル</Filter>
-    </ClCompile>
-    <ClCompile Include="Engine\base\Framework.cpp">
-      <Filter>ソース ファイル</Filter>
-    </ClCompile>
-    <ClCompile Include="Engine\base\Particle.cpp">
-      <Filter>ソース ファイル</Filter>
-    </ClCompile>
-    <ClCompile Include="Engine\base\ResourceObject.cpp">
-      <Filter>ソース ファイル</Filter>
-    </ClCompile>
-    <ClCompile Include="Engine\base\SceneManager.cpp">
-      <Filter>ソース ファイル</Filter>
-    </ClCompile>
-    <ClCompile Include="Engine\base\SrvManager.cpp">
-      <Filter>ソース ファイル</Filter>
-    </ClCompile>
-    <ClCompile Include="Engine\base\WinApp.cpp">
-      <Filter>ソース ファイル</Filter>
-    </ClCompile>
-    <ClCompile Include="Engine\input\DirectInput.cpp">
-      <Filter>ソース ファイル</Filter>
-    </ClCompile>
-    <ClCompile Include="Engine\input\Input.cpp">
-      <Filter>ソース ファイル</Filter>
-    </ClCompile>
-    <ClCompile Include="Engine\math\Matrix4x4.cpp">
-      <Filter>ソース ファイル</Filter>
-    </ClCompile>
-    <ClCompile Include="Engine\3d\LightManger.cpp">
-      <Filter>ソース ファイル</Filter>
-    </ClCompile>
-    <ClCompile Include="Engine\2d\ContentBrowserPanel.cpp">
-      <Filter>ソース ファイル</Filter>
-    </ClCompile>
-    <ClCompile Include="Engine\base\Time.cpp">
-      <Filter>ソース ファイル</Filter>
-    </ClCompile>
-    <ClCompile Include="Engine\PostProcess\PostProcessManager.cpp">
-      <Filter>ソース ファイル</Filter>
-    </ClCompile>
-    <ClCompile Include="Engine\math\Collision.cpp">
-      <Filter>ソース ファイル</Filter>
-    </ClCompile>
-    <ClCompile Include="Engine\3d\DebugDraw.cpp">
-      <Filter>ソース ファイル</Filter>
-    </ClCompile>
-    <ClCompile Include="Engine\2d\Sprite.cpp">
-      <Filter>ソース ファイル</Filter>
-    </ClCompile>
-    <ClCompile Include="Engine\3d\Camera.cpp">
-      <Filter>ソース ファイル</Filter>
-    </ClCompile>
-    <ClCompile Include="Engine\2d\DebugConsole.cpp">
-      <Filter>ソース ファイル</Filter>
-    </ClCompile>
-    <ClCompile Include="FoliageGrowController.cpp">
-      <Filter>ソース ファイル</Filter>
-    </ClCompile>
-  </ItemGroup>
-  <ItemGroup>
-    <ClInclude Include="GameScene.h">
-      <Filter>ヘッダー ファイル</Filter>
-    </ClInclude>
-    <ClInclude Include="MyGame.h">
-      <Filter>ヘッダー ファイル</Filter>
-    </ClInclude>
-    <ClInclude Include="TitleScene.h">
-      <Filter>ヘッダー ファイル</Filter>
-    </ClInclude>
-    <ClInclude Include="SceneFactory.h">
-      <Filter>ヘッダー ファイル</Filter>
-    </ClInclude>
-    <ClInclude Include="nlohmann\adl_serializer.hpp">
-      <Filter>ヘッダー ファイル</Filter>
-    </ClInclude>
-    <ClInclude Include="nlohmann\byte_container_with_subtype.hpp">
-      <Filter>ヘッダー ファイル</Filter>
-    </ClInclude>
-    <ClInclude Include="nlohmann\json.hpp">
-      <Filter>ヘッダー ファイル</Filter>
-    </ClInclude>
-    <ClInclude Include="nlohmann\json_fwd.hpp">
-      <Filter>ヘッダー ファイル</Filter>
-    </ClInclude>
-    <ClInclude Include="nlohmann\ordered_map.hpp">
-      <Filter>ヘッダー ファイル</Filter>
-    </ClInclude>
-    <ClInclude Include="Engine\2d\ImGuiManager.h">
-      <Filter>ヘッダー ファイル</Filter>
-    </ClInclude>
-    <ClInclude Include="Engine\2d\TextureManager.h">
-      <Filter>ヘッダー ファイル</Filter>
-    </ClInclude>
-    <ClInclude Include="Engine\3d\DebugCamera.h">
-      <Filter>ヘッダー ファイル</Filter>
-    </ClInclude>
-    <ClInclude Include="Engine\3d\ModelDraw.h">
-      <Filter>ヘッダー ファイル</Filter>
-    </ClInclude>
-    <ClInclude Include="Engine\3d\ModelLoader.h">
-      <Filter>ヘッダー ファイル</Filter>
-    </ClInclude>
-    <ClInclude Include="Engine\audio\Sound.h">
-      <Filter>ヘッダー ファイル</Filter>
-    </ClInclude>
-    <ClInclude Include="Engine\base\AbstractSceneFactory.h">
-      <Filter>ヘッダー ファイル</Filter>
-    </ClInclude>
-    <ClInclude Include="Engine\base\BaseScene.h">
-      <Filter>ヘッダー ファイル</Filter>
-    </ClInclude>
-    <ClInclude Include="Engine\base\BlendManager.h">
-      <Filter>ヘッダー ファイル</Filter>
-    </ClInclude>
-    <ClInclude Include="Engine\base\Common.h">
-      <Filter>ヘッダー ファイル</Filter>
-    </ClInclude>
-    <ClInclude Include="Engine\base\ConvertString.h">
-      <Filter>ヘッダー ファイル</Filter>
-    </ClInclude>
-    <ClInclude Include="Engine\base\DirectXCommon.h">
-      <Filter>ヘッダー ファイル</Filter>
-    </ClInclude>
-    <ClInclude Include="Engine\base\Framework.h">
-      <Filter>ヘッダー ファイル</Filter>
-    </ClInclude>
-    <ClInclude Include="Engine\base\ResourceObject.h">
-      <Filter>ヘッダー ファイル</Filter>
-    </ClInclude>
-    <ClInclude Include="Engine\base\SceneManager.h">
-      <Filter>ヘッダー ファイル</Filter>
-    </ClInclude>
-    <ClInclude Include="Engine\base\SrvManager.h">
-      <Filter>ヘッダー ファイル</Filter>
-    </ClInclude>
-    <ClInclude Include="Engine\base\WinApp.h">
-      <Filter>ヘッダー ファイル</Filter>
-    </ClInclude>
-    <ClInclude Include="Engine\input\DirectInput.h">
-      <Filter>ヘッダー ファイル</Filter>
-    </ClInclude>
-    <ClInclude Include="Engine\input\Input.h">
-      <Filter>ヘッダー ファイル</Filter>
-    </ClInclude>
-    <ClInclude Include="Engine\math\Matrix4x4.h">
-      <Filter>ヘッダー ファイル</Filter>
-    </ClInclude>
-    <ClInclude Include="Engine\base\Particle.h">
-      <Filter>ヘッダー ファイル</Filter>
-    </ClInclude>
-    <ClInclude Include="Engine\3d\LightManger.h">
-      <Filter>ヘッダー ファイル</Filter>
-    </ClInclude>
-    <ClInclude Include="Engine\2d\ContentBrowserPanel.h">
-      <Filter>ヘッダー ファイル</Filter>
-    </ClInclude>
-    <ClInclude Include="Engine\base\BaseTransition.h">
-      <Filter>ヘッダー ファイル</Filter>
-    </ClInclude>
-    <ClInclude Include="Engine\base\Time.h">
-      <Filter>ヘッダー ファイル</Filter>
-    </ClInclude>
-    <ClInclude Include="Engine\PostProcess\PostProcessManager.h">
-      <Filter>ヘッダー ファイル</Filter>
-    </ClInclude>
-    <ClInclude Include="Engine\math\Collision.h">
-      <Filter>ヘッダー ファイル</Filter>
-    </ClInclude>
-    <ClInclude Include="Engine\3d\DebugDraw.h">
-      <Filter>ヘッダー ファイル</Filter>
-    </ClInclude>
-    <ClInclude Include="Engine\2d\Sprite.h">
-      <Filter>ヘッダー ファイル</Filter>
-    </ClInclude>
-    <ClInclude Include="Engine\3d\Camera.h">
-      <Filter>ヘッダー ファイル</Filter>
-    </ClInclude>
-    <ClInclude Include="Engine\2d\DebugConsole.h">
-      <Filter>ヘッダー ファイル</Filter>
-    </ClInclude>
-    <ClInclude Include="FoliageGrowController.h">
-      <Filter>ヘッダー ファイル</Filter>
-    </ClInclude>
-  </ItemGroup>
-  <ItemGroup>
-    <FxCompile Include="Engine\shaders\Object3D.PS.hlsl">
-      <Filter>Engine\shaders</Filter>
-    </FxCompile>
-    <FxCompile Include="Engine\shaders\Object3D.VS.hlsl">
-      <Filter>Engine\shaders</Filter>
-    </FxCompile>
-    <FxCompile Include="Engine\shaders\Particle.PS.hlsl" />
-    <FxCompile Include="Engine\shaders\Particle.VS.hlsl" />
-    <FxCompile Include="Engine\shaders\Particle.CS.hlsl" />
-    <FxCompile Include="Engine\shaders\Fullscreen.VS.hlsl" />
-    <FxCompile Include="Engine\shaders\BloomExtract.PS.hlsl" />
-    <FxCompile Include="Engine\shaders\GaussianBlur.PS.hlsl" />
-    <FxCompile Include="Engine\shaders\PostProcess.PS.hlsl" />
-    <FxCompile Include="Engine\shaders\DebugLine.VS.hlsl" />
-    <FxCompile Include="Engine\shaders\DebugLine.PS.hlsl" />
-  </ItemGroup>
-  <ItemGroup>
-    <None Include="Engine\shaders\Object3D.hlsli">
-      <Filter>Engine\shaders</Filter>
-    </None>
-    <None Include="Engine\shaders\Particle.hlsli" />
-  </ItemGroup>
+	<ItemGroup>
+		<Filter Include="ソースコード">
+			<UniqueIdentifier>{2c8a4b10-9e3f-4c71-b812-6d5f1e4a9021}</UniqueIdentifier>
+			<Extensions>cpp;c;cc;cxx;c++;cppm;ixx;def;odl;idl;hpj;bat;asm;asmx</Extensions>
+		</Filter>
+		<Filter Include="ヘッダーコード">
+			<UniqueIdentifier>{7f4e9d23-1b6a-4e85-9a34-8c2d5f7b1042}</UniqueIdentifier>
+			<Extensions>h;hh;hpp;hxx;h++;hm;inl;inc;ipp;xsd</Extensions>
+		</Filter>
+		<Filter Include="リソース ファイル">
+			<UniqueIdentifier>{67DA6AB6-F800-4c08-8B7A-83BB121AAD01}</UniqueIdentifier>
+			<Extensions>rc;ico;cur;bmp;dlg;rc2;rct;bin;rgs;gif;jpg;jpeg;jpe;resx;tiff;tif;png;wav;mfcribbon-ms</Extensions>
+		</Filter>
+		<Filter Include="imgui">
+			<UniqueIdentifier>{9f1ff70d-4375-4e09-8b73-69038d686b5c}</UniqueIdentifier>
+		</Filter>
+		<Filter Include="nlohmann">
+			<UniqueIdentifier>{3a9c5e12-4d8f-4b20-91e7-5c3a8f2b6104}</UniqueIdentifier>
+		</Filter>
+		<Filter Include="Engine">
+			<UniqueIdentifier>{478fb002-3e5f-4a1c-af1d-17b8803b0632}</UniqueIdentifier>
+		</Filter>
+		<Filter Include="Engine\2d">
+			<UniqueIdentifier>{00716f22-f890-4bc6-82bd-f2a6c7dfff07}</UniqueIdentifier>
+		</Filter>
+		<Filter Include="Engine\3d">
+			<UniqueIdentifier>{ad651a11-4ab1-4f6c-959f-8f9336780cdc}</UniqueIdentifier>
+		</Filter>
+		<Filter Include="Engine\audio">
+			<UniqueIdentifier>{fc32f0bc-d437-4074-be2a-9c0c623c61ae}</UniqueIdentifier>
+		</Filter>
+		<Filter Include="Engine\base">
+			<UniqueIdentifier>{801f7624-113d-4036-9694-9b9d3a12191e}</UniqueIdentifier>
+		</Filter>
+		<Filter Include="Engine\input">
+			<UniqueIdentifier>{f85d3a4c-f28c-4325-a62d-0d0ba6caecf6}</UniqueIdentifier>
+		</Filter>
+		<Filter Include="Engine\math">
+			<UniqueIdentifier>{72179090-0ae4-4c34-9c23-97dd7e141cc3}</UniqueIdentifier>
+		</Filter>
+		<Filter Include="Engine\PostProcess">
+			<UniqueIdentifier>{c4e18b29-7f3a-4d62-a815-9e2b4c7d3018}</UniqueIdentifier>
+		</Filter>
+		<Filter Include="Engine\shaders">
+			<UniqueIdentifier>{bcc9c742-a6f9-49b4-9e6f-10fad16d9daf}</UniqueIdentifier>
+		</Filter>
+	</ItemGroup>
+	<ItemGroup>
+		<!-- アプリ層 (.cpp) -->
+		<ClCompile Include="main.cpp">
+			<Filter>ソースコード</Filter>
+		</ClCompile>
+		<ClCompile Include="GameScene.cpp">
+			<Filter>ソースコード</Filter>
+		</ClCompile>
+		<ClCompile Include="MyGame.cpp">
+			<Filter>ソースコード</Filter>
+		</ClCompile>
+		<ClCompile Include="TitleScene.cpp">
+			<Filter>ソースコード</Filter>
+		</ClCompile>
+		<ClCompile Include="SceneFactory.cpp">
+			<Filter>ソースコード</Filter>
+		</ClCompile>
+		<ClCompile Include="FoliageGrowController.cpp">
+			<Filter>ソースコード</Filter>
+		</ClCompile>
+		<ClCompile Include="Player.cpp">
+			<Filter>ソースコード</Filter>
+		</ClCompile>
+		<ClCompile Include="SceneLighting.cpp">
+			<Filter>ソースコード</Filter>
+		</ClCompile>
+		<ClCompile Include="GameCameraController.cpp">
+			<Filter>ソースコード</Filter>
+		</ClCompile>
+		<ClCompile Include="PalaceStage.cpp">
+			<Filter>ソースコード</Filter>
+		</ClCompile>
+		<ClCompile Include="ExtraModelManager.cpp">
+			<Filter>ソースコード</Filter>
+		</ClCompile>
+		<ClCompile Include="GameSceneSerializer.cpp">
+			<Filter>ソースコード</Filter>
+		</ClCompile>
+		<ClCompile Include="GameSceneEditorUI.cpp">
+			<Filter>ソースコード</Filter>
+		</ClCompile>
+		<!-- エンジン層 (.cpp) -->
+		<ClCompile Include="Engine\2d\ImGuiManager.cpp">
+			<Filter>Engine\2d</Filter>
+		</ClCompile>
+		<ClCompile Include="Engine\2d\TextureManager.cpp">
+			<Filter>Engine\2d</Filter>
+		</ClCompile>
+		<ClCompile Include="Engine\2d\ContentBrowserPanel.cpp">
+			<Filter>Engine\2d</Filter>
+		</ClCompile>
+		<ClCompile Include="Engine\2d\Sprite.cpp">
+			<Filter>Engine\2d</Filter>
+		</ClCompile>
+		<ClCompile Include="Engine\2d\DebugConsole.cpp">
+			<Filter>Engine\2d</Filter>
+		</ClCompile>
+		<ClCompile Include="Engine\3d\DebugCamera.cpp">
+			<Filter>Engine\3d</Filter>
+		</ClCompile>
+		<ClCompile Include="Engine\3d\ModelDraw.cpp">
+			<Filter>Engine\3d</Filter>
+		</ClCompile>
+		<ClCompile Include="Engine\3d\ModelLoader.cpp">
+			<Filter>Engine\3d</Filter>
+		</ClCompile>
+		<ClCompile Include="Engine\3d\LightManger.cpp">
+			<Filter>Engine\3d</Filter>
+		</ClCompile>
+		<ClCompile Include="Engine\3d\DebugDraw.cpp">
+			<Filter>Engine\3d</Filter>
+		</ClCompile>
+		<ClCompile Include="Engine\3d\Camera.cpp">
+			<Filter>Engine\3d</Filter>
+		</ClCompile>
+		<ClCompile Include="Engine\audio\Sound.cpp">
+			<Filter>Engine\audio</Filter>
+		</ClCompile>
+		<ClCompile Include="Engine\base\BlendManager.cpp">
+			<Filter>Engine\base</Filter>
+		</ClCompile>
+		<ClCompile Include="Engine\base\ConvertString.cpp">
+			<Filter>Engine\base</Filter>
+		</ClCompile>
+		<ClCompile Include="Engine\base\DirectXCommon.cpp">
+			<Filter>Engine\base</Filter>
+		</ClCompile>
+		<ClCompile Include="Engine\base\Framework.cpp">
+			<Filter>Engine\base</Filter>
+		</ClCompile>
+		<ClCompile Include="Engine\base\Particle.cpp">
+			<Filter>Engine\base</Filter>
+		</ClCompile>
+		<ClCompile Include="Engine\base\ResourceObject.cpp">
+			<Filter>Engine\base</Filter>
+		</ClCompile>
+		<ClCompile Include="Engine\base\SceneManager.cpp">
+			<Filter>Engine\base</Filter>
+		</ClCompile>
+		<ClCompile Include="Engine\base\SrvManager.cpp">
+			<Filter>Engine\base</Filter>
+		</ClCompile>
+		<ClCompile Include="Engine\base\WinApp.cpp">
+			<Filter>Engine\base</Filter>
+		</ClCompile>
+		<ClCompile Include="Engine\base\Time.cpp">
+			<Filter>Engine\base</Filter>
+		</ClCompile>
+		<ClCompile Include="Engine\input\DirectInput.cpp">
+			<Filter>Engine\input</Filter>
+		</ClCompile>
+		<ClCompile Include="Engine\input\Input.cpp">
+			<Filter>Engine\input</Filter>
+		</ClCompile>
+		<ClCompile Include="Engine\math\Matrix4x4.cpp">
+			<Filter>Engine\math</Filter>
+		</ClCompile>
+		<ClCompile Include="Engine\math\Collision.cpp">
+			<Filter>Engine\math</Filter>
+		</ClCompile>
+		<ClCompile Include="Engine\PostProcess\PostProcessManager.cpp">
+			<Filter>Engine\PostProcess</Filter>
+		</ClCompile>
+	</ItemGroup>
+	<ItemGroup>
+		<!-- アプリ層 (.h) -->
+		<ClInclude Include="GameScene.h">
+			<Filter>ヘッダーコード</Filter>
+		</ClInclude>
+		<ClInclude Include="MyGame.h">
+			<Filter>ヘッダーコード</Filter>
+		</ClInclude>
+		<ClInclude Include="TitleScene.h">
+			<Filter>ヘッダーコード</Filter>
+		</ClInclude>
+		<ClInclude Include="SceneFactory.h">
+			<Filter>ヘッダーコード</Filter>
+		</ClInclude>
+		<ClInclude Include="FoliageGrowController.h">
+			<Filter>ヘッダーコード</Filter>
+		</ClInclude>
+		<ClInclude Include="Player.h">
+			<Filter>ヘッダーコード</Filter>
+		</ClInclude>
+		<ClInclude Include="SceneModelUtils.h">
+			<Filter>ヘッダーコード</Filter>
+		</ClInclude>
+		<ClInclude Include="SceneLighting.h">
+			<Filter>ヘッダーコード</Filter>
+		</ClInclude>
+		<ClInclude Include="GameCameraController.h">
+			<Filter>ヘッダーコード</Filter>
+		</ClInclude>
+		<ClInclude Include="PalaceStage.h">
+			<Filter>ヘッダーコード</Filter>
+		</ClInclude>
+		<ClInclude Include="ExtraModelManager.h">
+			<Filter>ヘッダーコード</Filter>
+		</ClInclude>
+		<ClInclude Include="GameSceneSerializer.h">
+			<Filter>ヘッダーコード</Filter>
+		</ClInclude>
+		<ClInclude Include="GameSceneEditorUI.h">
+			<Filter>ヘッダーコード</Filter>
+		</ClInclude>
+		<!-- 外部ライブラリ (nlohmann) -->
+		<ClInclude Include="nlohmann\adl_serializer.hpp">
+			<Filter>nlohmann</Filter>
+		</ClInclude>
+		<ClInclude Include="nlohmann\byte_container_with_subtype.hpp">
+			<Filter>nlohmann</Filter>
+		</ClInclude>
+		<ClInclude Include="nlohmann\json.hpp">
+			<Filter>nlohmann</Filter>
+		</ClInclude>
+		<ClInclude Include="nlohmann\json_fwd.hpp">
+			<Filter>nlohmann</Filter>
+		</ClInclude>
+		<ClInclude Include="nlohmann\ordered_map.hpp">
+			<Filter>nlohmann</Filter>
+		</ClInclude>
+		<!-- エンジン層 (.h) -->
+		<ClInclude Include="Engine\2d\ImGuiManager.h">
+			<Filter>Engine\2d</Filter>
+		</ClInclude>
+		<ClInclude Include="Engine\2d\TextureManager.h">
+			<Filter>Engine\2d</Filter>
+		</ClInclude>
+		<ClInclude Include="Engine\2d\ContentBrowserPanel.h">
+			<Filter>Engine\2d</Filter>
+		</ClInclude>
+		<ClInclude Include="Engine\2d\Sprite.h">
+			<Filter>Engine\2d</Filter>
+		</ClInclude>
+		<ClInclude Include="Engine\2d\DebugConsole.h">
+			<Filter>Engine\2d</Filter>
+		</ClInclude>
+		<ClInclude Include="Engine\3d\DebugCamera.h">
+			<Filter>Engine\3d</Filter>
+		</ClInclude>
+		<ClInclude Include="Engine\3d\ModelDraw.h">
+			<Filter>Engine\3d</Filter>
+		</ClInclude>
+		<ClInclude Include="Engine\3d\ModelLoader.h">
+			<Filter>Engine\3d</Filter>
+		</ClInclude>
+		<ClInclude Include="Engine\3d\LightManger.h">
+			<Filter>Engine\3d</Filter>
+		</ClInclude>
+		<ClInclude Include="Engine\3d\DebugDraw.h">
+			<Filter>Engine\3d</Filter>
+		</ClInclude>
+		<ClInclude Include="Engine\3d\Camera.h">
+			<Filter>Engine\3d</Filter>
+		</ClInclude>
+		<ClInclude Include="Engine\audio\Sound.h">
+			<Filter>Engine\audio</Filter>
+		</ClInclude>
+		<ClInclude Include="Engine\base\AbstractSceneFactory.h">
+			<Filter>Engine\base</Filter>
+		</ClInclude>
+		<ClInclude Include="Engine\base\BaseScene.h">
+			<Filter>Engine\base</Filter>
+		</ClInclude>
+		<ClInclude Include="Engine\base\BlendManager.h">
+			<Filter>Engine\base</Filter>
+		</ClInclude>
+		<ClInclude Include="Engine\base\Common.h">
+			<Filter>Engine\base</Filter>
+		</ClInclude>
+		<ClInclude Include="Engine\base\ConvertString.h">
+			<Filter>Engine\base</Filter>
+		</ClInclude>
+		<ClInclude Include="Engine\base\DirectXCommon.h">
+			<Filter>Engine\base</Filter>
+		</ClInclude>
+		<ClInclude Include="Engine\base\Framework.h">
+			<Filter>Engine\base</Filter>
+		</ClInclude>
+		<ClInclude Include="Engine\base\ResourceObject.h">
+			<Filter>Engine\base</Filter>
+		</ClInclude>
+		<ClInclude Include="Engine\base\SceneManager.h">
+			<Filter>Engine\base</Filter>
+		</ClInclude>
+		<ClInclude Include="Engine\base\SrvManager.h">
+			<Filter>Engine\base</Filter>
+		</ClInclude>
+		<ClInclude Include="Engine\base\WinApp.h">
+			<Filter>Engine\base</Filter>
+		</ClInclude>
+		<ClInclude Include="Engine\base\Particle.h">
+			<Filter>Engine\base</Filter>
+		</ClInclude>
+		<ClInclude Include="Engine\base\BaseTransition.h">
+			<Filter>Engine\base</Filter>
+		</ClInclude>
+		<ClInclude Include="Engine\base\Time.h">
+			<Filter>Engine\base</Filter>
+		</ClInclude>
+		<ClInclude Include="Engine\input\DirectInput.h">
+			<Filter>Engine\input</Filter>
+		</ClInclude>
+		<ClInclude Include="Engine\input\Input.h">
+			<Filter>Engine\input</Filter>
+		</ClInclude>
+		<ClInclude Include="Engine\math\Matrix4x4.h">
+			<Filter>Engine\math</Filter>
+		</ClInclude>
+		<ClInclude Include="Engine\math\Collision.h">
+			<Filter>Engine\math</Filter>
+		</ClInclude>
+		<ClInclude Include="Engine\PostProcess\PostProcessManager.h">
+			<Filter>Engine\PostProcess</Filter>
+		</ClInclude>
+	</ItemGroup>
+	<ItemGroup>
+		<FxCompile Include="Engine\shaders\Object3D.PS.hlsl">
+			<Filter>Engine\shaders</Filter>
+		</FxCompile>
+		<FxCompile Include="Engine\shaders\Object3D.VS.hlsl">
+			<Filter>Engine\shaders</Filter>
+		</FxCompile>
+		<FxCompile Include="Engine\shaders\Particle.PS.hlsl">
+			<Filter>Engine\shaders</Filter>
+		</FxCompile>
+		<FxCompile Include="Engine\shaders\Particle.VS.hlsl">
+			<Filter>Engine\shaders</Filter>
+		</FxCompile>
+		<FxCompile Include="Engine\shaders\Particle.CS.hlsl">
+			<Filter>Engine\shaders</Filter>
+		</FxCompile>
+		<FxCompile Include="Engine\shaders\Fullscreen.VS.hlsl">
+			<Filter>Engine\shaders</Filter>
+		</FxCompile>
+		<FxCompile Include="Engine\shaders\BloomExtract.PS.hlsl">
+			<Filter>Engine\shaders</Filter>
+		</FxCompile>
+		<FxCompile Include="Engine\shaders\GaussianBlur.PS.hlsl">
+			<Filter>Engine\shaders</Filter>
+		</FxCompile>
+		<FxCompile Include="Engine\shaders\PostProcess.PS.hlsl">
+			<Filter>Engine\shaders</Filter>
+		</FxCompile>
+		<FxCompile Include="Engine\shaders\DebugLine.VS.hlsl">
+			<Filter>Engine\shaders</Filter>
+		</FxCompile>
+		<FxCompile Include="Engine\shaders\DebugLine.PS.hlsl">
+			<Filter>Engine\shaders</Filter>
+		</FxCompile>
+	</ItemGroup>
+	<ItemGroup>
+		<None Include="Engine\shaders\Object3D.hlsli">
+			<Filter>Engine\shaders</Filter>
+		</None>
+		<None Include="Engine\shaders\Particle.hlsli">
+			<Filter>Engine\shaders</Filter>
+		</None>
+	</ItemGroup>
 </Project>

@@ -188,20 +188,28 @@ copy "$(WindowsSdkDir)bin\$(TargetPlatformVersion)\x64\dxil.dll" "$(TargetDir)dx
     <ClCompile Include="Engine\math\Collision.cpp" />
     <ClCompile Include="Engine\math\Matrix4x4.cpp" />
     <ClCompile Include="Engine\PostProcess\PostProcessManager.cpp" />
+    <ClCompile Include="ExtraModelManager.cpp" />
     <ClCompile Include="FoliageGrowController.cpp" />
+    <ClCompile Include="GameCameraController.cpp" />
     <ClCompile Include="GameScene.cpp" />
+    <ClCompile Include="GameSceneEditorUI.cpp" />
+    <ClCompile Include="GameSceneSerializer.cpp" />
     <ClCompile Include="main.cpp">
       <Optimization Condition="'$(Configuration)|$(Platform)'=='Development|x64'">MaxSpeed</Optimization>
       <WholeProgramOptimization Condition="'$(Configuration)|$(Platform)'=='Development|x64'">true</WholeProgramOptimization>
     </ClCompile>
     <ClCompile Include="MyGame.cpp" />
+    <ClCompile Include="PalaceStage.cpp" />
+    <ClCompile Include="Player.cpp" />
     <ClCompile Include="SceneFactory.cpp" />
+    <ClCompile Include="SceneLighting.cpp" />
     <ClCompile Include="TitleScene.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="Engine\2d\ContentBrowserPanel.h" />
     <ClInclude Include="Engine\2d\DebugConsole.h" />
     <ClInclude Include="Engine\2d\ImGuiManager.h" />
+    <ClInclude Include="SceneModelUtils.h" />
     <ClInclude Include="Engine\2d\Sprite.h" />
     <ClInclude Include="Engine\2d\TextureManager.h" />
     <ClInclude Include="Engine\3d\Camera.h" />
@@ -230,15 +238,22 @@ copy "$(WindowsSdkDir)bin\$(TargetPlatformVersion)\x64\dxil.dll" "$(TargetDir)dx
     <ClInclude Include="Engine\math\Collision.h" />
     <ClInclude Include="Engine\math\Matrix4x4.h" />
     <ClInclude Include="Engine\PostProcess\PostProcessManager.h" />
+    <ClInclude Include="ExtraModelManager.h" />
     <ClInclude Include="FoliageGrowController.h" />
+    <ClInclude Include="GameCameraController.h" />
     <ClInclude Include="GameScene.h" />
+    <ClInclude Include="GameSceneEditorUI.h" />
+    <ClInclude Include="GameSceneSerializer.h" />
     <ClInclude Include="MyGame.h" />
     <ClInclude Include="nlohmann\adl_serializer.hpp" />
     <ClInclude Include="nlohmann\byte_container_with_subtype.hpp" />
     <ClInclude Include="nlohmann\json.hpp" />
     <ClInclude Include="nlohmann\json_fwd.hpp" />
     <ClInclude Include="nlohmann\ordered_map.hpp" />
+    <ClInclude Include="PalaceStage.h" />
+    <ClInclude Include="Player.h" />
     <ClInclude Include="SceneFactory.h" />
+    <ClInclude Include="SceneLighting.h" />
     <ClInclude Include="TitleScene.h" />
   </ItemGroup>
   <ItemGroup>

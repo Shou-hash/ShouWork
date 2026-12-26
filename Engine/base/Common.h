@@ -86,7 +86,8 @@ struct Material
 {
 	Vector4 color;
 	int32_t enableLighting;
-	float padding[3];
+	float waterTime;      // ★ padding[3] を変更（サイズは同じ）
+	float padding[2];     // ★ 2つに減らす
 	Matrix4x4 uvTransform;
 	float shininess;
 	float padding2[3];

@@ -19,6 +19,9 @@ struct Material
 {
     float4 color;
     uint enableLighting;
+    float waterTime;
+    float2 padding;
     float4x4 uvTransform;
     float shininess;
+    float3 padding2;
 };
