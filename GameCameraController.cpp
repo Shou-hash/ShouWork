@@ -4,10 +4,23 @@
 #include "Engine/2d/ImGuiManager.h"
 #include <algorithm>
 #include <cmath>
+#include <numbers>
+
+namespace {
+	float SmoothStep(float t) {
+		const float x = std::clamp(t, 0.0f, 1.0f);
+		return x * x * (3.0f - 2.0f * x);
+	}
+
+	Vector3 Lerp3(const Vector3& a, const Vector3& b, float t) {
+		return { std::lerp(a.x, b.x, t), std::lerp(a.y, b.y, t), std::lerp(a.z, b.z, t) };
+	}
+}
 
 void GameCameraController::Initialize(const struct Transform& palaceTransform) {
 	camera_.Initialize();
 	debugCamera_.Initialize();
+	baseFovY_ = camera_.GetFovY();
 	ResetToPalace(palaceTransform);
 
 	viewMatrix_ = camera_.GetViewMatrix();
@@ -57,6 +70,7 @@ void GameCameraController::CycleMode(float playerFacingYaw) {
 		// 2回目 Tab: DebugCamera → Camera（プレイヤー固定追従・プレイヤー操作ON）
 		mode_ = GameCameraMode::PlayerFollow;
 		playerCamYaw_ = playerFacingYaw;
+		hasPose_ = false;
 		DebugConsole::LogInfo("Camera Mode: Player Camera (Player Control ON)");
 		break;
 
@@ -64,12 +78,13 @@ void GameCameraController::CycleMode(float playerFacingYaw) {
 	default:
 		// 3回目 Tab: Camera → 固定（動けない状態）
 		mode_ = GameCameraMode::Locked;
+		camera_.SetFovY(baseFovY_);
 		DebugConsole::LogInfo("Camera Mode: Locked (Camera & Player Fixed)");
 		break;
 	}
 }
 
-void GameCameraController::Update(float dt, Input* input, bool blockInput, const Vector3& playerPosition) {
+void GameCameraController::Update(float dt, Input* input, bool blockInput, bool allowMouse, const Player& player) {
 	if (mode_ == GameCameraMode::Debug) {
 		if (!blockInput && input) {
 			debugCamera_.Update(input);
@@ -78,7 +93,7 @@ void GameCameraController::Update(float dt, Input* input, bool blockInput, const
 		projectionMatrix_ = debugCamera_.GetProjectionMatrix();
 	}
 	else if (mode_ == GameCameraMode::PlayerFollow) {
-		UpdatePlayerFollowCamera(dt, input, blockInput, playerPosition);
+		UpdatePlayerFollowCamera(dt, input, blockInput, allowMouse, player);
 		viewMatrix_ = camera_.GetViewMatrix();
 		projectionMatrix_ = camera_.GetProjectionMatrix();
 	}
@@ -94,58 +109,177 @@ void GameCameraController::UpdatePlayerFollowCamera(
 	float dt,
 	Input* input,
 	bool blockInput,
-	const Vector3& playerPosition)
+	bool allowMouse,
+	const Player& player)
 {
-	// 視点回転（矢印キー / 右クリックドラッグ）と距離（Q・E / マウスホイール）のみ変更
-	if (!blockInput && input) {
-		const float rotSpeed = 1.9f;
-		const float zoomSpeed = 12.0f;
-		if (input->PushKey(DIK_LEFT)) { playerCamYaw_ -= rotSpeed * dt; }
-		if (input->PushKey(DIK_RIGHT)) { playerCamYaw_ += rotSpeed * dt; }
-		if (input->PushKey(DIK_UP)) { playerCamPitch_ += rotSpeed * dt; }
-		if (input->PushKey(DIK_DOWN)) { playerCamPitch_ -= rotSpeed * dt; }
-		if (input->PushKey(DIK_Q)) { playerCamDistance_ -= zoomSpeed * dt; }
-		if (input->PushKey(DIK_E)) { playerCamDistance_ += zoomSpeed * dt; }
+	const Vector3 playerPos = player.GetPosition();
+	const Vector3 facePos = player.GetFacePosition();
+	const Vector3 faceOffset = {
+		facePos.x - playerPos.x,
+		facePos.y - playerPos.y,
+		facePos.z - playerPos.z
+	};
+	// アニメーションによる頭の揺れがそのままカメラに伝わらないようならす
+	const float faceBlend = hasPose_ ? (1.0f - std::exp(-10.0f * dt)) : 1.0f;
+	smoothedFaceOffset_ = Lerp3(smoothedFaceOffset_, faceOffset, faceBlend);
+
+	const PlayerViewHint view = player.GetViewHint();
+	if (!hasPose_ || view != currentView_) {
+		BeginView(view, player);
+	}
+	if (!blockInput) {
+		HandleViewInput(dt, input, allowMouse);
+	}
+
+	const OrbitPose desired = MakeDesiredPose();
+	if (blendElapsed_ < blendDuration_) {
+		blendElapsed_ = std::min(blendElapsed_ + dt, blendDuration_);
+		const float t = blendElapsed_ / blendDuration_;
+		float moveT = SmoothStep(t);
+		float turnT = moveT;
+		if (currentView_ == PlayerViewHint::TreeFirstPerson) {
+			// 先に頭へ寄ってから木の外側へ振り向く（遠い位置で大きく回り込むのを防ぐ）
+			moveT = SmoothStep(t / 0.75f);
+			turnT = SmoothStep((t - 0.35f) / 0.65f);
+		}
+		currentPose_.targetOffset = Lerp3(blendFromPose_.targetOffset, desired.targetOffset, moveT);
+		currentPose_.distance = std::lerp(blendFromPose_.distance, desired.distance, moveT);
+		currentPose_.fovY = std::lerp(blendFromPose_.fovY, desired.fovY, moveT);
+		currentPose_.yaw = std::lerp(blendFromPose_.yaw, desired.yaw, turnT);
+		currentPose_.pitch = std::lerp(blendFromPose_.pitch, desired.pitch, turnT);
+	}
+	else {
+		currentPose_ = desired;
+	}
+
+	// 注視点から視線の逆方向へ distance だけ離した位置に置く
+	const float cosP = std::cos(currentPose_.pitch);
+	const Vector3 forward = {
+		std::sin(currentPose_.yaw) * cosP,
+		-std::sin(currentPose_.pitch),
+		std::cos(currentPose_.yaw) * cosP
+	};
+	const Vector3 target = {
+		playerPos.x + currentPose_.targetOffset.x,
+		playerPos.y + currentPose_.targetOffset.y,
+		playerPos.z + currentPose_.targetOffset.z
+	};
+	float allowed = currentPose_.distance;
+	if (stage_ && currentPose_.distance > 0.01f) {
+		constexpr float kWallMargin = 0.25f;
+		const float reach = currentPose_.distance + kWallMargin;
+		const Vector3 end = { target.x - forward.x * reach, target.y - forward.y * reach, target.z - forward.z * reach };
+		float t = 0.0f;
+		if (stage_->Raycast(target, end, t)) {
+			allowed = std::max(reach * t - kWallMargin, 0.0f);
+		}
+	}
+	// 壁に近づくときは即座に縮め、離れるときはゆっくり戻す
+	if (allowed <= actualDistance_ || blendElapsed_ < blendDuration_) {
+		actualDistance_ = allowed;
+	}
+	else {
+		actualDistance_ = std::lerp(actualDistance_, allowed, 1.0f - std::exp(-5.0f * dt));
+	}
+	camera_.SetTranslate({
+		target.x - forward.x * actualDistance_,
+		target.y - forward.y * actualDistance_,
+		target.z - forward.z * actualDistance_
+	});
+	camera_.SetRotate({ currentPose_.pitch, currentPose_.yaw, 0.0f });
+	camera_.SetFovY(currentPose_.fovY);
+	camera_.Update();
+}
+
+void GameCameraController::HandleViewInput(float dt, Input* input, bool allowMouse) {
+	if (currentView_ == PlayerViewHint::DashSide) {
+		return; // 突進中は横視点に固定
+	}
+	const bool isFirstPerson = (currentView_ == PlayerViewHint::TreeFirstPerson);
+	float yawDelta = 0.0f;
+	float pitchDelta = 0.0f;
+	float zoomDelta = 0.0f;
+
+	// 視点回転（矢印キー / 右クリックドラッグ）と距離（Q・E / マウスホイール）
+	if (input) {
+		const float rotStep = 1.9f * dt;
+		const float zoomStep = 12.0f * dt;
+		// 三人称の↑はカメラを上げる操作、一人称の↑は上を見る操作
+		const float upSign = isFirstPerson ? -1.0f : 1.0f;
+		if (input->PushKey(DIK_LEFT)) { yawDelta -= rotStep; }
+		if (input->PushKey(DIK_RIGHT)) { yawDelta += rotStep; }
+		if (input->PushKey(DIK_UP)) { pitchDelta += rotStep * upSign; }
+		if (input->PushKey(DIK_DOWN)) { pitchDelta -= rotStep * upSign; }
+		if (input->PushKey(DIK_Q)) { zoomDelta -= zoomStep; }
+		if (input->PushKey(DIK_E)) { zoomDelta += zoomStep; }
 	}
 
 #ifdef USE_IMGUI
-	if (!blockInput) {
-		const ImGuiIO& io = ImGui::GetIO();
-		if (!io.WantCaptureMouse) {
-			if (io.MouseDown[1]) { // 右ドラッグで視点回転
-				playerCamYaw_ += io.MouseDelta.x * 0.006f;
-				playerCamPitch_ += io.MouseDelta.y * 0.006f;
-			}
-			if (std::abs(io.MouseWheel) > 0.001f) { // ホイールで距離変更
-				playerCamDistance_ -= io.MouseWheel * 1.5f;
-			}
+	const ImGuiIO& io = ImGui::GetIO();
+	if (allowMouse || !io.WantCaptureMouse) {
+		if (io.MouseDown[1]) { // 右ドラッグで視点回転
+			yawDelta += io.MouseDelta.x * 0.006f;
+			pitchDelta += io.MouseDelta.y * 0.006f;
+		}
+		if (std::abs(io.MouseWheel) > 0.001f) { // ホイールで距離変更
+			zoomDelta -= io.MouseWheel * 1.5f;
 		}
 	}
+#else
+	(void)allowMouse;
 #endif
 
-	playerCamPitch_ = std::clamp(playerCamPitch_, -0.35f, 1.25f);
-	playerCamDistance_ = std::clamp(playerCamDistance_, playerCamMinDist_, playerCamMaxDist_);
+	playerCamYaw_ += yawDelta;
+	if (isFirstPerson) {
+		firstPersonPitch_ = std::clamp(firstPersonPitch_ + pitchDelta, -1.35f, 1.35f);
+	}
+	else {
+		playerCamPitch_ = std::clamp(playerCamPitch_ + pitchDelta, -0.35f, 1.25f);
+		playerCamDistance_ = std::clamp(playerCamDistance_ + zoomDelta, playerCamMinDist_, playerCamMaxDist_);
+	}
+}
 
-	// 注視点をプレイヤー座標に固定し、距離と角度からカメラ位置を算出
-	const Vector3 target = {
-		playerPosition.x + playerCamTargetOffset_.x,
-		playerPosition.y + playerCamTargetOffset_.y,
-		playerPosition.z + playerCamTargetOffset_.z
-	};
+void GameCameraController::BeginView(PlayerViewHint nextView, const Player& player) {
+	currentView_ = nextView;
 
-	const float cosP = std::cos(playerCamPitch_);
-	const float sinP = std::sin(playerCamPitch_);
-	const float sinY = std::sin(playerCamYaw_);
-	const float cosY = std::cos(playerCamYaw_);
+	float duration = 0.8f; // 三人称へ戻る時間
+	if (nextView == PlayerViewHint::TreeFirstPerson) {
+		playerCamYaw_ = player.GetTreeOutwardYaw(); // 幹ではなく外側を見る
+		firstPersonPitch_ = 0.0f;
+		duration = 1.0f;
+	}
+	else if (nextView == PlayerViewHint::DashSide) {
+		dashYaw_ = player.GetFacingYaw();
+		playerCamYaw_ = dashYaw_; // 着地後はそのまま背後からの三人称へ戻れる
+		duration = 0.45f;
+	}
 
-	const Vector3 camPos = {
-		target.x - sinY * cosP * playerCamDistance_,
-		target.y + sinP * playerCamDistance_,
-		target.z - cosY * cosP * playerCamDistance_
-	};
+	blendElapsed_ = 0.0f;
+	blendDuration_ = hasPose_ ? duration : 0.0f;
+	hasPose_ = true;
 
-	camera_.SetTranslate(camPos);
-	camera_.LookAt(target);
+	// 表示中の視点から補間を始める。回転は近い方向へ回るよう、開始時に一度だけ揃える
+	blendFromPose_ = currentPose_;
+	const float desiredYaw = MakeDesiredPose().yaw;
+	blendFromPose_.yaw = desiredYaw + std::remainder(blendFromPose_.yaw - desiredYaw, 2.0f * std::numbers::pi_v<float>);
+}
+
+GameCameraController::OrbitPose GameCameraController::MakeDesiredPose() const {
+	switch (currentView_) {
+	case PlayerViewHint::TreeFirstPerson:
+		return { smoothedFaceOffset_, playerCamYaw_, firstPersonPitch_, 0.0f, firstPersonFovY_ };
+	case PlayerViewHint::DashSide:
+		// 進行方向の真横から顔を中心に寄る
+		return { smoothedFaceOffset_, dashYaw_ - std::numbers::pi_v<float> * 0.5f, dashCamPitch_, dashCamDistance_, baseFovY_ };
+	case PlayerViewHint::ThirdPerson:
+	default:
+		return { playerCamTargetOffset_, playerCamYaw_, playerCamPitch_, playerCamDistance_, baseFovY_ };
+	}
+}
+
+bool GameCameraController::IsPlayerHidden() const {
+	constexpr float kHideDistance = 0.9f; // フードを含む頭の半径より少し大きい値
+	return mode_ == GameCameraMode::PlayerFollow && hasPose_ && actualDistance_ < kHideDistance;
 }
 
 const char* GameCameraController::GetModeShortLabel() const {
@@ -194,6 +328,8 @@ void GameCameraController::DrawImGui(const struct Transform& palaceTransform, fl
 		ImGui::SliderFloat("Orbit Pitch", &playerCamPitch_, -0.35f, 1.25f);
 		ImGui::SliderFloat("Distance", &playerCamDistance_, playerCamMinDist_, playerCamMaxDist_);
 		ImGui::DragFloat3("Target Offset", &playerCamTargetOffset_.x, 0.1f);
+		ImGui::SliderFloat("Tree 1st-Person FOV", &firstPersonFovY_, 0.3f, 1.4f, "%.2f rad");
+		ImGui::SliderFloat("Dash Side Distance", &dashCamDistance_, 1.2f, 10.0f);
 		ImGui::TextDisabled("Orbit: Arrow Keys / Right-Drag | Zoom: Q,E / Wheel");
 	}
 	else {

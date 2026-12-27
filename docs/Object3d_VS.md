@@ -5,7 +5,7 @@ file: Engine/shaders/Object3D.VS.hlsl
 
 # Object3d_VS (頂点シェーダー)
 
-← [[00_Index]] | include: [[Object3d.hlsli]] | 関連: [[FoliageGrowController]] [[RootSignatureとCBV対応表]] [[カメラと座標変換]]
+← [[00_Index]] | include: [[Object3d.hlsli]] | 関連: [[FoliageGrowController]] [[RootSignatureとCBV対応表]] [[カメラと座標変換]] [[SceneEnvironment]]
 
 ## 入出力
 
@@ -32,6 +32,7 @@ flowchart LR
 | `worldPosition` | ワールド座標として出力（PSの鏡面反射・点光源・スポットライトで使用） |
 | 法線変換 | `WorldInverseTranspose` を使用し、非均一スケール時の法線歪みを防止。長さがほぼ 0 なら `(0, 1, 0)` |
 | 行列規約 | `-Zpr`(row-major)コンパイル + `mul(ベクトル, 行列)` = **行ベクトル規約** |
+| `SHADOW_PASS` 定義時 | `Shadow.VS.hlsl` から取り込まれ、`World × gEnv.lightViewProj` で光源から見た位置を出力する（変形の計算は共通） |
 
 ## `gSkinning` のレイアウト
 ```hlsl

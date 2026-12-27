@@ -5,7 +5,7 @@ file: PalaceStage.h / PalaceStage.cpp
 
 # PalaceStage
 
-← [[00_Index]] | 関連: [[GameScene]] [[FoliageGrowController]] [[Player]] [[ModelLoader]] [[ModelDraw]] [[SceneModelUtils]] [[GameSceneSerializer]]
+← [[00_Index]] | 関連: [[GameScene]] [[FoliageGrowController]] [[Player]] [[ModelLoader]] [[ModelDraw]] [[SceneModelUtils]] [[GameSceneSerializer]] [[StageCollision]] [[SceneEnvironment]]
 
 `ForestCanal_Palace_v2` ステージ一式（静的本体＋植物 5 パーツ）の読み込み・水面アニメーション・植物成長コントローラ（[[FoliageGrowController]]）・木ターゲット座標収集・ImGui 編集を担当するクラス（アプリ層）。
 
@@ -17,6 +17,7 @@ classDiagram
     +Update(dt)
     +Draw(viewMatrix, projectionMatrix, cameraPosition)
     +CollectTreeTargets() vector~Vector3~
+    +GetCollision() StageCollision
     +ToggleFoliage()
     +GrowFoliageIfHidden()
     +IsFoliageTargetVisible() bool
@@ -31,8 +32,11 @@ classDiagram
     -transform_ : Transform
     -foliage_ : FoliageGrowController
     -waterTime_ : float
+    -collision_ : StageCollision
+    -RebuildCollision()
   }
   PalaceStage *-- FoliageGrowController
+  PalaceStage *-- StageCollision
   PalaceStage --> Model
 ```
 
@@ -48,7 +52,9 @@ classDiagram
 
 ## 主な処理
 - **`Update(dt)`**: `waterTime_` を加算して `enableLighting == 5` のマテリアルへ書き込み → `foliage_.Update(dt)` → `SceneModelUtils::UpdateModelUV(palaceStatic_)`。
-- **`CollectTreeTargets()`**: `treeBark_->foliagePivots` を `transform_` のワールド行列で変換し、プレイヤーのスキル／演出等へ渡す木ターゲット座標配列を生成。
+- **`CollectTreeTargets()`**: `treeBark_->foliagePivots` を `transform_` のワールド行列で変換し、プレイヤーのスキル／演出等へ渡す木ターゲット座標配列を生成。**植物が非表示、または成長度 0.6 未満の間は空を返す**（スキル2が使えない条件になる）。
+- **`RebuildCollision()`**: 宮殿本体から [[StageCollision]] を作り、[[SceneEnvironment]] へ影の範囲と水面の高さを渡す。Transform を動かし終わったときにも呼ぶ。
+- **葉の透過**: `folBushes_` / `folCanopy_` / `folHanging_` は `Material::translucency = 0.7`、`folLeafCore_` は `0.25`。逆光で葉が透けて見え、木漏れ日の穴も空く。
 - **`GrowFoliageIfHidden()`**: 植物が非表示状態なら成長アニメーションを発火（[[Player]] の Skill1 コールバックから呼ばれる）。
 
 > [!note] `waveOrigin` の算出

@@ -1,4 +1,5 @@
 #include "Object3d.hlsli"
+#include "Environment.hlsli"
 
 ConstantBuffer<Material> gMaterial : register(b0);
 
@@ -53,9 +54,11 @@ struct PixelShaderOutput
 
 float WaterHash21(float2 p)
 {
-    p = frac(p * float2(123.34f, 456.21f));
-    p += dot(p, p + 45.32f);
-    return frac(p.x * p.y);
+    // 整数で計算する。実数の frac だと隣のマスと値がずれ、模様に継ぎ目が出ることがある
+    uint2 q = asuint(int2(p));
+    uint h = q.x * 374761393u + q.y * 668265263u;
+    h = (h ^ (h >> 13)) * 1274126177u;
+    return (float) ((h ^ (h >> 16)) & 0xffffffu) / 16777216.0f;
 }
 
 // x: ノイズ値 [0,1], yz: (d/dx, d/dz) の解析的勾配
@@ -162,7 +165,49 @@ float3 SampleCanalEnvironment(float3 reflDir, float3 lightDir, float3 lightColor
     return envColor;
 }
 
-PixelShaderOutput main(VertexShaderOutput input)
+// 足元から広がる波紋。xy: 水面の傾き, z: 波の高さ, w: 踏み込み直後の白い泡
+float4 ComputeRipples(float2 worldXZ)
+{
+    static const float kLife = 3.2f;
+    static const float kSpeed = 1.15f;
+    float2 grad = float2(0.0f, 0.0f);
+    float height = 0.0f;
+    float foam = 0.0f;
+
+    [loop]
+    for (uint i = 0; i < kMaxRipples; ++i)
+    {
+        float4 ripple = gEnv.ripples[i];
+        float age = ripple.z;
+        if (age >= kLife)
+        {
+            continue;
+        }
+        float2 toPixel = worldXZ - ripple.xy;
+        float dist = length(toPixel);
+        float front = age * kSpeed;
+        float width = 0.16f + age * 0.16f;
+        float x = dist - front;
+        if (abs(x) > width * 2.5f)
+        {
+            continue;
+        }
+        float2 dir = toPixel / max(dist, 1e-3f);
+
+        // 波の先頭付近だけに山を作り、広がるほど弱める
+        float wave = 6.2831853f / (0.20f + age * 0.07f);
+        float envelope = exp(-(x * x) / (width * width));
+        float fade = saturate(1.0f - age / kLife);
+        float amp = ripple.w * 0.055f * fade * fade / (1.0f + front * 0.8f) * smoothstep(0.0f, 0.08f, dist);
+        float phase = x * wave;
+        height += amp * envelope * cos(phase);
+        grad += dir * (amp * envelope * (-wave * sin(phase) - 2.0f * x / (width * width) * cos(phase)));
+        foam += ripple.w * envelope * saturate(1.0f - age / 0.55f) * 0.5f;
+    }
+    return float4(grad, height, saturate(foam));
+}
+
+PixelShaderOutput main(VertexShaderOutput input, bool isFrontFace : SV_IsFrontFace)
 {
     PixelShaderOutput output;
 
@@ -229,7 +274,29 @@ PixelShaderOutput main(VertexShaderOutput input)
         float shininess = max(gMaterial.shininess, 1.0f);
 
         // 1. DirectionalLight
-        if (gDirectionalLight.intensity > 0.0f)
+        if (gEnv.enabled > 0.5f)
+        {
+            // 環境光（空と地面の色）＋ 影付きの太陽光
+            float3 n = isFrontFace ? normal : -normal;
+            float shadow = SampleShadowSoft(input.worldPosition, n);
+            float NdotL = dot(n, -lightDir);
+            float3 ambient = lerp(gEnv.ambientGround, gEnv.ambientSky, n.y * 0.5f + 0.5f);
+            // 太陽側の霞からの弱い照り返し
+            ambient += gEnv.hazeColor * 0.25f * saturate(dot(n, normalize(float3(-lightDir.x, 0.15f, -lightDir.z))));
+
+            // 葉を透ける光
+            float through = gMaterial.translucency * saturate(-NdotL * 0.7f + 0.3f);
+            float3 throughColor = baseColor * float3(1.15f, 1.25f, 0.55f);
+
+            float3 hRaw = -lightDir + toEye;
+            float hLenSq = dot(hRaw, hRaw);
+            float NdotH = (hLenSq > 1e-10f) ? saturate(dot(n, hRaw * rsqrt(hLenSq))) : 0.0f;
+            float specular = pow(NdotH, shininess) * 0.12f * saturate(NdotL * 4.0f);
+
+            totalRgb += baseColor * ambient;
+            totalRgb += gEnv.sunColor * shadow * (baseColor * saturate(NdotL) + throughColor * through + specular);
+        }
+        else if (gDirectionalLight.intensity > 0.0f)
         {
             float cosVal = saturate(dot(normal, -lightDir) * 0.5f + 0.5f);
             cosVal *= cosVal;
@@ -315,6 +382,16 @@ PixelShaderOutput main(VertexShaderOutput input)
         float waveHeight = 0.0f;
         float3 waterNormal = ComputeRealisticWaterNormal(normal, input.worldPosition.xz, t, camDist, waveHeight);
 
+        // 足元から広がる波紋を水面の傾きへ加える
+        float4 ripples = float4(0.0f, 0.0f, 0.0f, 0.0f);
+        float sunShadow = 1.0f;
+        if (gEnv.enabled > 0.5f)
+        {
+            ripples = ComputeRipples(input.worldPosition.xz);
+            waterNormal = normalize(waterNormal + float3(-ripples.x, 0.0f, -ripples.y));
+            sunShadow = SampleShadowSoft(input.worldPosition, float3(0.0f, 1.0f, 0.0f));
+        }
+
         // 物理フレネル（正面は透過・深みが見え、浅い角度ほど鏡面反射になる）
         float ndotv = saturate(dot(waterNormal, toEye));
         float fresnel = FresnelWater(ndotv);
@@ -335,7 +412,9 @@ PixelShaderOutput main(VertexShaderOutput input)
         // 反射ベクトルによる環境反射（空・水平線・森のシルエット）
         float3 reflDir = reflect(-toEye, waterNormal);
         reflDir.y = abs(reflDir.y); // 下向き反射の破綻を防止
-        float3 envReflection = SampleCanalEnvironment(reflDir, lightDir, dirColor);
+        float3 envReflection = (gEnv.enabled > 0.5f)
+            ? SampleBackdrop(reflDir) * 0.75f
+            : SampleCanalEnvironment(reflDir, lightDir, dirColor);
 
         // 屈折（水の色＋散乱）と環境反射をフレネルで合成
         float3 totalRgb = lerp(waterAbsorption + sssColor, envReflection, saturate(fresnel * 1.15f));
@@ -350,7 +429,18 @@ PixelShaderOutput main(VertexShaderOutput input)
 
             float broadSpec = pow(ndoth, max(gMaterial.shininess * 0.35f, 32.0f)) * 0.28f;
             float sharpGlint = pow(ndoth, max(gMaterial.shininess * 2.5f, 420.0f)) * 2.2f;
-            totalRgb += dirColor * (broadSpec + sharpGlint) * (0.25f + fresnel * 0.9f);
+            totalRgb += dirColor * (broadSpec + sharpGlint) * (0.25f + fresnel * 0.9f) * sunShadow;
+        }
+
+        if (gEnv.enabled > 0.5f)
+        {
+            // 波紋の山は光を拾い、谷は沈む。踏み込んだ直後は白く泡立つ
+            float3 crestLight = gEnv.ambientSky * 1.2f + gEnv.sunColor * (0.10f + 0.25f * sunShadow);
+            float slope = dot(ripples.xy, normalize(toEye.xz + float2(1e-4f, 0.0f)));
+            totalRgb += crestLight * (max(slope, 0.0f) * 0.55f + max(ripples.z, 0.0f) * 2.5f);
+            totalRgb *= 1.0f - saturate(-slope * 0.45f);
+            float bubbles = smoothstep(0.35f, 0.75f, EnvNoise(input.worldPosition.xz * 22.0f + t * 0.6f));
+            totalRgb = lerp(totalRgb, crestLight * 1.3f, ripples.w * bubbles * 0.65f);
         }
 
         // 2. PointLight の水面反射

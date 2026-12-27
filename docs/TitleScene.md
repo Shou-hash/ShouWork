@@ -52,7 +52,7 @@ classDiagram
 2D 座標の考え方は [[カメラと座標変換]] を参照。
 
 > [!note] ルートパラメータのダミー
-> 共通ルートシグネチャは8スロットあるため、使わない `[4]` Camera・`[5]` PointLight・`[6]` SpotLight にも 256 バイトのゼロ埋め CBV を渡す。`[7]` は `useSkinning = 0`・単位行列の SkinningBuffer。
+> 共通ルートシグネチャは11スロットあり、`[8]`〜`[10]` は `MyGame::Draw` が設定する。使わない `[4]` Camera・`[5]` PointLight・`[6]` SpotLight にも 256 バイトのゼロ埋め CBV を渡す。`[7]` は `useSkinning = 0`・単位行列の SkinningBuffer。
 
 > [!warning] 気づき
 > - [[Framework]] が共有の `Input`（`ctx_.input`）を毎フレーム更新しているのに、自前の `Input` も作っている（デバイスが二重になる）。

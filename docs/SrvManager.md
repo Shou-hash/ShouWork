@@ -22,7 +22,7 @@ SRV(CBV_SRV_UAV)ヒープの一括管理。**テクスチャ・パーティク�
 | `SetGraphicsRootDescriptorTable(rootIdx, srvIdx)` | テーブルをバインド |
 | `GetDescriptorHeap()` | ヒープの生ポインタ(ImGuiが使う) |
 
-使用者: [[TextureManager]] / `DirectXCommon`（SceneオフスクリーンRT）/ [[Particle]]（UAV 2枠・SRV 1枠）/ [[PostProcessManager]] / [[ImGuiManager]]（フォントSRV）/ [[SceneLighting]]（白テクスチャ。`Resources/white1x1.png` が無い場合のみ直接確保）。
+使用者: [[TextureManager]] / `DirectXCommon`（SceneオフスクリーンRT・Scene 深度）/ [[SceneEnvironment]]（影マップ）/ [[Particle]]（UAV 2枠・SRV 1枠）/ [[PostProcessManager]] / [[ImGuiManager]]（フォントSRV）/ [[SceneLighting]]（白テクスチャ。`Resources/white1x1.png` が無い場合のみ直接確保）。
 
 `Free(index)` の呼び出し確認済み箇所: `Particle` デストラクタ（3枠）、`SceneLighting::Finalize`（メモリ生成した白テクスチャ）、`PostProcessManager::Finalize`。
 

@@ -3,7 +3,9 @@
 #include "SceneModelUtils.h"
 #include "Engine/2d/DebugConsole.h"
 #include "Engine/2d/ImGuiManager.h"
+#include "Engine/3d/SceneEnvironment.h"
 #include <algorithm>
+#include <cstring>
 #include <filesystem>
 #include <format>
 
@@ -73,6 +75,22 @@ void PalaceStage::Initialize(const std::string& palaceDir) {
 	if (folCanopy_) { folCanopy_->SetRenderState(kBlendModeNone, true, true); }
 	if (folHanging_) { folHanging_->SetRenderState(kBlendModeNone, true, true); }
 
+	// 葉は裏からの光を通す
+	auto setTranslucency = [](const std::shared_ptr<Model>& model, float value) {
+		if (!model) { return; }
+		for (auto* list : { &model->instances, &model->mergedInstances }) {
+			for (auto& inst : *list) {
+				if (inst.materialData) { inst.materialData->translucency = value; }
+			}
+		}
+		};
+	setTranslucency(folBushes_, 0.7f);
+	setTranslucency(folCanopy_, 0.7f);
+	setTranslucency(folHanging_, 0.7f);
+	setTranslucency(folLeafCore_, 0.25f);
+
+	RebuildCollision();
+
 	// 幹クラスタの中心をウェーブの起点に設定（Assimp X反転後の左手系座標）
 	Vector3 waveOrigin = { 13.38f, 0.0f, -25.08f };
 	if (treeBark_ && !treeBark_->instances.empty()) {
@@ -95,6 +113,21 @@ void PalaceStage::Initialize(const std::string& palaceDir) {
 	foliage_.ResetHidden();
 }
 
+void PalaceStage::RebuildCollision() {
+	collisionTransform_ = transform_;
+	previousTransform_ = transform_;
+	if (!palaceStatic_) { return; }
+	collision_.Build(*palaceStatic_, MakeAffineMatrix(transform_.scale, transform_.rotate, transform_.translate));
+
+	// 影の計算範囲も宮殿全体に合わせる（元モデルで中心の高さ約400、半径約1000）
+	auto* environment = SceneEnvironment::GetInstance();
+	environment->SetShadowBounds({
+		transform_.translate.x,
+		transform_.translate.y + 400.0f * transform_.scale.y,
+		transform_.translate.z }, 1000.0f * std::max({ transform_.scale.x, transform_.scale.y, transform_.scale.z }));
+	environment->SetWaterLevel(transform_.translate.y - 10.0f * transform_.scale.y);
+}
+
 void PalaceStage::GrowFoliageIfHidden() {
 	if (!foliage_.IsTargetVisible()) {
 		foliage_.TriggerToggle();
@@ -103,6 +136,13 @@ void PalaceStage::GrowFoliageIfHidden() {
 
 void PalaceStage::Update(float dt) {
 	waterTime_ += dt;
+
+	// Inspector などで配置が変わったら、動かし終わった時点で当たり判定を作り直す
+	const bool isMoving = std::memcmp(&previousTransform_, &transform_, sizeof(transform_)) != 0;
+	previousTransform_ = transform_;
+	if (!isMoving && std::memcmp(&collisionTransform_, &transform_, sizeof(transform_)) != 0) {
+		RebuildCollision();
+	}
 
 	// M_Water マテリアルの経過時間を更新
 	if (palaceStatic_) {
@@ -133,6 +173,10 @@ void PalaceStage::Draw(
 std::vector<Vector3> PalaceStage::CollectTreeTargets() const {
 	std::vector<Vector3> targets;
 	if (!treeBark_ || treeBark_->foliagePivots.empty()) {
+		return targets;
+	}
+	constexpr float kClimbableProgress = 0.6f; // 幹がほぼ伸び切る成長度
+	if (!foliage_.IsTargetVisible() || foliage_.GetProgress() < kClimbableProgress) {
 		return targets;
 	}
 	const Matrix4x4 palaceWorld = MakeAffineMatrix(

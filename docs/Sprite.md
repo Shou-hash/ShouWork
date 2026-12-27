@@ -7,7 +7,7 @@ file: Engine/2d/Sprite.h / Engine/2d/Sprite.cpp
 
 ← [[00_Index]] | 関連: [[TextureManager]] [[BlendManager]] [[LightManager]] [[RootSignatureとCBV対応表]] [[WinApp]] [[カメラと座標変換]]
 
-2D スプライト描画クラス。`plane` モデル流用ではなく独立した 6 頂点バッファ（非インデックス・2 三角形）を持ち、共通 8 スロットの RootSignature を利用して描画する。
+2D スプライト描画クラス。`plane` モデル流用ではなく独立した 6 頂点バッファ（非インデックス・2 三角形）を持ち、共通 11 スロットの RootSignature を利用して描画する。
 
 ## 静的共通リソース・API
 | 名前 | 内容 |

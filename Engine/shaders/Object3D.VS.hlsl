@@ -1,4 +1,7 @@
 #include "Object3d.hlsli"
+#ifdef SHADOW_PASS
+#include "Environment.hlsli"
+#endif
 
 struct TransformationMatrix
 {
@@ -158,7 +161,11 @@ VertexShaderOutput main(VertexShaderInput input)
         }
     }
 
+#ifdef SHADOW_PASS
+    output.position = mul(mul(localPosition, gTransformationMatrix.World), gEnv.lightViewProj);
+#else
     output.position = mul(localPosition, gTransformationMatrix.WVP);
+#endif
     output.texcoord = input.texcoord;
 
     float3 worldNormal = mul(localNormal, (float3x3) gTransformationMatrix.WorldInverseTranspose);

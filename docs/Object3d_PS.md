@@ -5,18 +5,20 @@ file: Engine/shaders/Object3D.PS.hlsl
 
 # Object3d_PS (ピクセルシェーダー)
 
-← [[00_Index]] | include: [[Object3d.hlsli]] | 関連: [[LightManager]] [[RootSignatureとCBV対応表]]
+← [[00_Index]] | include: [[Object3d.hlsli]] [[SceneEnvironment|Environment.hlsli]] | 関連: [[LightManager]] [[RootSignatureとCBV対応表]]
 
 ## リソース
 | 名前 | レジスタ | 内容 |
 |---|---|---|
-| `gMaterial` | b0 | `color` / `enableLighting` / `waterTime` / `uvTransform` / `shininess` |
+| `gMaterial` | b0 | `color` / `enableLighting` / `waterTime` / `translucency` / `uvTransform` / `shininess` |
 | `gDirectionalLight` | b1 | `color` / `direction` / `intensity` |
 | `gCamera` | b2 | `worldPosition`（鏡面反射の視線ベクトル計算用） |
 | `gPointLight` | b3 | `color` / `position` / `intensity` / `radius` / `decay` |
 | `gSpotLight` | b4 | `color` / `position` / `intensity` / `direction` / `distance` / `decay` / `cosAngle` / `cosFalloffStart` |
 | `gTexture` | t0 | `Texture2D<float4>` |
 | `gSampler` | s0 | 静的サンプラー(Linear, Wrap) |
+| `gEnv` | b5 | 影・環境光・霧・波紋（`EnvironmentData`） |
+| `gShadowMap` / `gShadowSampler` | t1 / s1 | 影マップと比較サンプラー |
 
 ## 処理フロー
 ```mermaid
@@ -53,6 +55,14 @@ flowchart TD
 
 `L` = ライトから表面へ向かう入射光方向（光が**進む向き**）なので `-L` と法線 `N` の内積を取る。
 
+## 環境が有効なとき (`gEnv.enabled > 0.5`)
+[[GameScene]] では、モード 1〜4 の平行光源の計算を次の式に置き換える（点光源・スポットライトは従来どおり）。
+1. **環境光**: 法線の上下で `ambientGround` と `ambientSky` を混ぜ、太陽側の霞の照り返しを足す
+2. **太陽光**: `max(N·-L, 0)` と弱い鏡面反射に、ぼかした影（`SampleShadowSoft`）を掛ける
+3. **葉の透過**: `translucency` に応じて、裏から当たる光を黄緑がかった色で足す
+
+両面描画の裏側では `SV_IsFrontFace` で法線を反転する。無効なシーン（[[TitleScene]]）は従来の計算のまま。
+
 ## スポットライト計算 (`enableLighting == 4`)
 1. **有効判定**: `intensity > 0.0f` のライトのみ計算する。
 2. **入射光ベクトル**: `toSurfaceFromSpot = input.worldPosition - gSpotLight.position` を正規化（ゼロベクトルガードあり）。
@@ -68,7 +78,10 @@ flowchart TD
 3. **水の色**: `baseColor` を基に、波の山が逆光で透ける緑がかった散乱光を加える。
 4. **環境反射**: `SampleCanalEnvironment`。キューブマップを使わず、空・水平線・岸の影の色を反射方向から近似する。
 5. **鏡面反射**: 平行光源は2層（指数 `max(shininess × 0.35, 32)` と `max(shininess × 2.5, 420)`）。点光源・スポットライトは指数 `max(shininess, 128)`。
-6. **α**: `lerp(outAlpha × 0.85, 1.0, fresnel)`。
+6. **環境が有効なとき**: 反射を `SampleBackdrop`（空と森）に替え、太陽の反射に影を掛ける。`ComputeRipples` が `gEnv.ripples` の輪を水面の傾きと明るさに加え、踏み込んだ直後は白く泡立たせる
+7. **α**: `lerp(outAlpha × 0.85, 1.0, fresnel)`。
+
+`WaterHash21` は整数で計算する。実数の `frac` を使っていた頃は、隣のマスと値がずれて水面に継ぎ目が出ていた。
 
 ## UV変換
 `uvTransform` は 4x4。`float4(uv, 0, 1)` に掛けて `.xy` を使う。C++ の `MakeUVTransformMatrix(scale, rotate, translate)` で作成（`SceneModelUtils::UpdateModelUV` → [[SceneModelUtils]]）。

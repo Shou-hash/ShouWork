@@ -10,6 +10,9 @@ class ModelDraw {
 public:
 	static void Initialize(ID3D12GraphicsCommandList* commandList, ID3D12Resource* directionalLightResource);
 	static void Finalize();
+	// true の間は影用の PSO で深度だけを描く（SceneEnvironment が切り替える）
+	static void SetShadowPass(bool enabled) { sShadowPass_ = enabled; }
+
 	static void PreDraw();
 	static void PostDraw();
 	static void SetCommandList(ID3D12GraphicsCommandList* commandList);
@@ -43,6 +46,7 @@ private:
 
 	// PreDraw() 〜 PostDraw() 間の重複ステート設定をスキップするキャッシュ
 	static ID3D12PipelineState* sLastPso_;
+	static bool sShadowPass_;
 	static UINT64 sLastTexPtr_;
 	static D3D12_GPU_VIRTUAL_ADDRESS sLastSkinningCbv_;
 };

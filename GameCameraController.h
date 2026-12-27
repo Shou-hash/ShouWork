@@ -1,6 +1,8 @@
 #pragma once
 #include "Engine/Base/Common.h"
 #include "Engine/3d/Camera.h"
+#include "Player.h"
+#include "StageCollision.h"
 
 enum class GameCameraMode {
 	Locked,       // 0: カメラ動けない状態（初期）
@@ -13,7 +15,8 @@ public:
 	void Initialize(const struct Transform& palaceTransform);
 	void ResetToPalace(const struct Transform& palaceTransform);
 	void CycleMode(float playerFacingYaw);
-	void Update(float dt, Input* input, bool blockInput, const Vector3& playerPosition);
+	// allowMouse: Sceneビューポート上など、マウスで視点操作してよいとき true
+	void Update(float dt, Input* input, bool blockInput, bool allowMouse, const Player& player);
 	void DrawImGui(const struct Transform& palaceTransform, float playerFacingYaw);
 
 	GameCameraMode GetMode() const { return mode_; }
@@ -24,6 +27,9 @@ public:
 	const Matrix4x4& GetViewMatrix() const { return viewMatrix_; }
 	const Matrix4x4& GetProjectionMatrix() const { return projectionMatrix_; }
 	Vector3 GetActiveCameraPosition() const;
+	Vector3 GetCameraForward() const { return camera_.GetForward(); }
+	// カメラが頭の中にある（一人称）間はプレイヤーを描画しない
+	bool IsPlayerHidden() const;
 
 	Camera& GetCamera() { return camera_; }
 	const Camera& GetCamera() const { return camera_; }
@@ -32,8 +38,23 @@ public:
 
 	void SetFarClip(float farClip);
 
+	// 三人称カメラが壁の向こうへ出ないよう、建物の手前で止める
+	void SetStageCollision(const StageCollision* stage) { stage_ = stage; }
+
 private:
-	void UpdatePlayerFollowCamera(float dt, Input* input, bool blockInput, const Vector3& playerPosition);
+	// 注視点（プレイヤーからの相対位置）を中心とした軌道で視点を表す。一人称は distance = 0
+	struct OrbitPose {
+		Vector3 targetOffset = { 0.0f, 0.0f, 0.0f };
+		float yaw = 0.0f;
+		float pitch = 0.0f;
+		float distance = 0.0f;
+		float fovY = 0.45f;
+	};
+
+	void UpdatePlayerFollowCamera(float dt, Input* input, bool blockInput, bool allowMouse, const Player& player);
+	void HandleViewInput(float dt, Input* input, bool allowMouse);
+	void BeginView(PlayerViewHint nextView, const Player& player);
+	OrbitPose MakeDesiredPose() const;
 
 	Camera camera_;
 	DebugCamera debugCamera_;
@@ -46,6 +67,24 @@ private:
 	float playerCamMinDist_ = 3.0f;
 	float playerCamMaxDist_ = 30.0f;
 	Vector3 playerCamTargetOffset_ = { 0.0f, 1.6f, 0.0f };
+
+	// 視点の切り替え（三人称 / 木の一人称 / 突進の横視点）
+	PlayerViewHint currentView_ = PlayerViewHint::ThirdPerson;
+	bool hasPose_ = false;            // false の間は補間せず即座に目標の視点にする
+	OrbitPose currentPose_{};         // 実際に表示中の視点
+	OrbitPose blendFromPose_{};
+	float blendElapsed_ = 0.0f;
+	float blendDuration_ = 0.0f;      // 0 なら補間なし
+	Vector3 smoothedFaceOffset_ = { 0.0f, 0.0f, 0.0f };
+	float dashYaw_ = 0.0f;
+	float baseFovY_ = 0.45f;
+	float firstPersonPitch_ = 0.0f;
+	float firstPersonFovY_ = 0.85f;
+	float dashCamDistance_ = 2.6f;
+	float dashCamPitch_ = 0.06f;
+
+	const StageCollision* stage_ = nullptr;
+	float actualDistance_ = 0.0f; // 壁で縮めた後の、注視点からの実際の距離
 
 	Matrix4x4 viewMatrix_{};
 	Matrix4x4 projectionMatrix_{};

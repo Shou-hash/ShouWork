@@ -4,11 +4,11 @@ tags: [shader, rootsignature, cbv]
 
 # RootSignature と CBV 対応表
 
-← [[00_Index]] | 関連: [[Framework]] [[LightManager]] [[ModelDraw]] [[Object3d_VS]] [[Object3d_PS]] [[PostProcessManager]] [[DebugDraw]] [[Particle]] [[描画フロー]]
+← [[00_Index]] | 関連: [[Framework]] [[LightManager]] [[ModelDraw]] [[Object3d_VS]] [[Object3d_PS]] [[PostProcessManager]] [[DebugDraw]] [[Particle]] [[描画フロー]] [[SceneEnvironment]]
 
-`Framework::CreateRootSignature` で作る共通ルートシグネチャ (**計8スロット**)。`MyGame::Draw` が毎フレーム `SetGraphicsRootSignature` する。`Particle` / `PostProcessManager` / `DebugDraw` はそれぞれ専用の RootSignature を持つ。
+`Framework::CreateRootSignature` で作る共通ルートシグネチャ (**計11スロット**)。`MyGame::Draw` が毎フレーム `SetGraphicsRootSignature` する。`Particle` / `PostProcessManager` / `DebugDraw` はそれぞれ専用の RootSignature を持つ。
 
-## 共通ルートシグネチャ（8スロット / `ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT`）
+## 共通ルートシグネチャ（11スロット / `ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT`）
 | Index | 種別 | 可視性 | レジスタ | HLSL | C++側 |
 |---|---|---|---|---|---|
 | 0 | CBV | PIXEL | `b0` | `gMaterial` | `inst.materialResource` 等 |
@@ -19,7 +19,11 @@ tags: [shader, rootsignature, cbv]
 | 5 | CBV | PIXEL | `b3` | `gPointLight` | `LightManger::Bind()`（外部登録があれば優先） |
 | 6 | CBV | PIXEL | `b4` | `gSpotLight` | `LightManger::Bind()`（外部登録があれば優先） |
 | 7 | CBV (`ROOT_PARAMETER_TYPE_CBV`) | VERTEX | `b1` | `gSkinning` | `model->skinningResource`（無い場合は `ModelDraw::sDefaultSkinningResource_`） |
+| 8 | CBV | ALL | `b5` | `gEnv` | `SceneEnvironment::Bind()` |
+| 9 | DescriptorTable (SRV×1) | PIXEL | `t1` | `gShadowMap` | `SceneEnvironment::Bind()`（影マップ） |
+| 10 | DescriptorTable (SRV×1) | PIXEL | `t2` | `gSceneDepth` | `SceneEnvironment::Bind()`（Scene の深度。`Atmosphere.PS.hlsl` だけが使う） |
 | - | StaticSampler | PIXEL | `s0` | `gSampler` | `MIN_MAG_MIP_LINEAR` / `WRAP` / `COMPARISON_FUNC_NEVER` / `MaxLOD = D3D12_FLOAT32_MAX` |
+| - | StaticSampler | PIXEL | `s1` | `gShadowSampler` | 影の比較用。`COMPARISON_MIN_MAG_LINEAR_MIP_POINT` / `BORDER`（白）/ `LESS_EQUAL` |
 
 > [!tip] b0 / b1 が2つあるのは問題ない
 > 頂点シェーダー (`b0`=WVP / `b1`=Skinning) とピクセルシェーダー (`b0`=Material / `b1`=DirectionalLight) は**可視性が別**なので衝突しない。
@@ -33,7 +37,7 @@ tags: [shader, rootsignature, cbv]
 | [[Particle]] Compute | `[0]` CBV `b0` / `[1]` UAV `u0`（粒）/ `[2]` UAV `u1`（ヒット数） | なし |
 
 > [!note] TitleScene は共通 RS に直接バインドする
-> [[TitleScene]] は [[ModelDraw]] / `LightManger` を使わず、`[0]`〜`[7]` を自分で設定する。`[4]` `[5]` `[6]` はゼロ埋め 256B のダミー、`[7]` は `useSkinning = 0` のダミー。
+> [[TitleScene]] は [[ModelDraw]] / `LightManger` を使わず、`[0]`〜`[7]` を自分で設定する。`[4]` `[5]` `[6]` はゼロ埋め 256B のダミー、`[7]` は `useSkinning = 0` のダミー。`[8]`〜`[10]` は `MyGame::Draw` が全シーン共通で設定する。
 
 ## 描画時のセット (`ModelDraw::Draw` の実コードパターン)
 ```cpp

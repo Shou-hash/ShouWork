@@ -115,6 +115,6 @@ PSO選択(モード0=加算 / 他=プリセットの `additive`)→ Particle専�
 > - ヒット数は Readback で **1フレーム遅れ**。`Map` を毎フレーム行う(粒数は4バイト1つだけなので軽い)
 > - 加算ブレンド(モード0)は **カリングなし・深度書き込みなし**。モード1〜5は通常αに切替可能
 > - `Particle.CS.hlsl` は約1700行。dxc の警告が1つでもあると `CompileShader` の `assert(false)` で止まる → [[気づき・改善候補]]
-> - PSO の `RTVFormats[0]` は `R8G8B8A8_UNORM_SRGB` だが、Scene RT の RTV は `R8G8B8A8_UNORM` で一致していない → [[DirectXCommon関数群]]
+> - PSO の `RTVFormats[0]` は Scene RT と同じ `kSceneColorFormat`（`R16G16B16A16_FLOAT`）
 > - `Draw` はプリミティブトポロジを設定しない。呼び出し側で `TRIANGLELIST` にしておく
 > - 稲光の抽選は `std::rand` を使う。RT の α は書き込みマスク RGB と `ZERO` / `ONE` で保護している

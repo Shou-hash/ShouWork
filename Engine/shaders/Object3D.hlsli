@@ -20,7 +20,8 @@ struct Material
     float4 color;
     uint enableLighting;
     float waterTime;
-    float2 padding;
+    float translucency; // 葉のように裏からの光を通す度合い (0〜1)
+    float padding;
     float4x4 uvTransform;
     float shininess;
     float3 padding2;

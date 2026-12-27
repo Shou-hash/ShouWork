@@ -5,7 +5,7 @@ file: Engine/3d/ModelDraw.h / Engine/3d/ModelDraw.cpp
 
 # ModelDraw
 
-← [[00_Index]] | 関連: [[ModelLoader]] [[BlendManager]] [[LightManager]] [[RootSignatureとCBV対応表]] [[描画フロー]]
+← [[00_Index]] | 関連: [[ModelLoader]] [[BlendManager]] [[LightManager]] [[RootSignatureとCBV対応表]] [[描画フロー]] [[SceneEnvironment]]
 
 OBJ / glTF モデルを描くstaticクラス。コマンドリストとライトのリソースを静的に保持し、描画時に [[LightManager]] (`LightManger::Bind`) を通じて全ライト・カメラの定数バッファ(`b1`〜`b4`)をまとめてバインドする。PSO・テクスチャ・SkinningBuffer は前回と違うときだけ設定する（ステートキャッシュ）。
 
@@ -18,6 +18,7 @@ classDiagram
     +SetDirectionalLightResource(res)$
     +SetCameraPosition(cameraPos)$
     +PreDraw()$
+    +SetShadowPass(enabled)$
     +PostDraw()$
     +Draw(model, transform, camera, overrideTex)$
     +Draw(model, transform, view, projection, cameraPos, overrideTex)$
@@ -55,6 +56,7 @@ flowchart TD
 - `Initialize` / `SetDirectionalLightResource` は渡された平行光源リソースを `LightManger::SetExternalDirectionalLightResource()` にも登録する
 - `PreDraw` は `assert(sCommandList_)` → `TRIANGLELIST` を設定 → ステートキャッシュ3種をリセット。`PostDraw` は空
 - **モデル側のPSO切替はここで行われる**(`inst.blendMode` / `doubleSided` / `alphaCutout`)。つまり ImGui の Blend Mode はこの経路で効く
+- `SetShadowPass(true)` の間は、行列版 `Draw` が [[SceneEnvironment]] の影用 PSO を使い、水面などの半透明（`blendMode` が `None` 以外で `alphaCutout` でもない物）を飛ばす
 - `model->skinningResource` が無いモデルには、`EnsureDefaultSkinningBuffer` が作る `useSkinning = 0`・単位行列のダミーを slot 7 に渡す
 - ルートシグネチャ(`MyGame::Draw`)・ディスクリプタヒープ(`SrvManager::PreDraw`)は設定済みの前提
 

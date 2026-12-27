@@ -1,6 +1,7 @@
 #pragma once
 #include "Engine/Base/Common.h"
 #include "FoliageGrowController.h"
+#include "StageCollision.h"
 #include <memory>
 #include <string>
 #include <vector>
@@ -14,7 +15,10 @@ public:
 		const Matrix4x4& projectionMatrix,
 		const Vector3& cameraPosition);
 
+	// 掴まれる木の位置。植物が育っていない間は空を返す
 	std::vector<Vector3> CollectTreeTargets() const;
+
+	const StageCollision& GetCollision() const { return collision_; }
 
 	void ToggleFoliage() { foliage_.TriggerToggle(); }
 	void GrowFoliageIfHidden();
@@ -32,6 +36,8 @@ public:
 	void DrawFoliageInspectorImGui();
 
 private:
+	void RebuildCollision();
+
 	std::shared_ptr<Model> palaceStatic_;
 	std::shared_ptr<Model> treeBark_;
 	std::shared_ptr<Model> folLeafCore_;
@@ -47,4 +53,8 @@ private:
 
 	FoliageGrowController foliage_;
 	float waterTime_ = 0.0f;
+
+	StageCollision collision_;
+	struct Transform collisionTransform_{}; // 当たり判定を作ったときの配置
+	struct Transform previousTransform_{};
 };

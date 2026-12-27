@@ -1,6 +1,7 @@
 #define NOMINMAX
 #include "SceneLighting.h"
 #include "Engine/2d/ImGuiManager.h"
+#include "Engine/3d/SceneEnvironment.h"
 #include "Engine/2d/TextureManager.h"
 #include <cassert>
 #include <cmath>
@@ -14,8 +15,12 @@ void SceneLighting::Initialize(ID3D12Device* device, SrvManager* srvManager) {
 	directionalLightResource_ = CreateBufferResource(device, sizeof(DirectionalLight));
 	directionalLightResource_->Map(0, nullptr, reinterpret_cast<void**>(&directionalLightData_));
 	directionalLightData_->color = { 1.0f, 0.98f, 0.92f, 1.0f };
-	directionalLightData_->direction = { 0.35f, -0.85f, 0.35f };
-	directionalLightData_->intensity = 1.2f;
+	directionalLightData_->direction = { uiLightDirection_[0], uiLightDirection_[1], uiLightDirection_[2] };
+	directionalLightData_->intensity = 5.0f;
+
+	// 照明は太陽と環境光を主役にする。点光源・スポットライトは必要なときに Inspector で足す
+	LightManger::GetInstance()->SetPointLightIntensity(0.0f);
+	LightManger::GetInstance()->SetSpotLightIntensity(0.0f);
 }
 
 void SceneLighting::Finalize() {
@@ -106,7 +111,9 @@ void SceneLighting::DrawDirectionalLightImGui() {
 	if (directionalLightData_) {
 		ImGui::ColorEdit4("Color", &directionalLightData_->color.x);
 		ImGui::SliderFloat3("Direction", uiLightDirection_, -1.0f, 1.0f);
-		ImGui::SliderFloat("Intensity", &directionalLightData_->intensity, 0.0f, 5.0f);
+		ImGui::SliderFloat("Intensity", &directionalLightData_->intensity, 0.0f, 10.0f);
 	}
+	ImGui::Spacing();
+	SceneEnvironment::GetInstance()->DrawImGui();
 #endif
 }

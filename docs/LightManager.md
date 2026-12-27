@@ -110,6 +110,7 @@ flowchart TD
 ## 注意点
 > [!warning]
 > - `ModelDraw::Initialize()` が [[SceneLighting]] の平行光源リソースを外部リソースとして登録するため、`Bind()` は `SceneLighting` 側バッファを使用する。`LightManger::SetLightColor()` や `DrawImGui()` 内の平行光源 UI は内部バッファ (`directionalLightData_`) を編集する点に注意。
+> - [[GameScene]] では [[SceneLighting]] が点光源・スポットライトの強さを 0 にする。使うときは Inspector で上げる。シーンを抜けても値は戻らない。
 > - `ModelDraw::Finalize()` は `LightManger` 側の外部平行光源ポインタをクリアしない（そもそも未呼び出し）。`SceneLighting::Finalize()` で平行光源リソースを解放しても、`LightManger` には**解放済みリソースへの生ポインタが残る**。[[TitleScene]] は `LightManger::Bind()` を使わず、次の `GameScene::Initialize` で再登録されるため、現状は表面化しない。
 > - `ApplyMaterialSettings` は **`model->instances` のみ更新**し、`model->mergedInstances` は更新しない（`DrawImGui` の現在値取得も `instances[0]` を参照）。
 > - `Get*()` 系 getter は `directionalLightData_` 等の null チェックがないため、`Initialize()` 前や `Finalize()` 後の呼び出しに注意。

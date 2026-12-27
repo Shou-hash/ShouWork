@@ -75,5 +75,5 @@ classDiagram
 > [!warning] 注意点
 > - enum 名が `kBlendModeMultily`（typo: Multiply）。
 > - [[Framework]] では `InitializeOpaquePipelineStates()` を呼んでいないため、`alphaCutout = false` 指定時も現状は標準 PS の PSO へフォールバックする。
-> - [[Framework]] から `DXGI_FORMAT_R8G8B8A8_UNORM_SRGB` が渡されているが、[[DirectXCommon関数群|DirectXCommon]] の `sceneRenderTarget_` はリソース本体が `TYPELESS`（クリア値 `UNORM_SRGB`）である一方、**RTV/SRV は `DXGI_FORMAT_R8G8B8A8_UNORM` で生成されておりフォーマット不整合がある**。
+> - RTV フォーマットは [[Framework]] から `kSceneColorFormat`（`R16G16B16A16_FLOAT`）が渡され、[[DirectXCommon関数群|DirectXCommon]] の Scene RT と一致している。
 > - 透明描画でも Depth 書き込み ON なので、描画順次第で後ろの物体が消える → [[気づき・改善候補]]。

@@ -1,5 +1,6 @@
 #define NOMINMAX
 #include "Player.h"
+#include "StageCollision.h"
 #include "Engine/Base/BaseScene.h"
 #include "Engine/2d/DebugConsole.h"
 #include "Engine/2d/ImGuiManager.h"
@@ -343,7 +344,98 @@ void Player::SetTransform(const struct Transform& t) {
 	facingYaw_ = WrapAngle(t.rotate.y - modelYawOffset_);
 	if (isGrounded_) {
 		groundY_ = t.translate.y - currentHoverOffset_;
+		groundVisualY_ = groundY_;
 	}
+}
+
+void Player::SetStageCollision(const StageCollision* stage) {
+	stage_ = stage;
+	if (stage_ && stage_->IsReady()) {
+		UpdateFloor(transform_.translate.y);
+		groundVisualY_ = groundY_;
+		transform_.translate.y = groundY_ + currentHoverOffset_;
+		wasTouchingWater_ = true;
+	}
+}
+
+void Player::MoveWithCollision(const Vector3& delta, float dt) {
+	if (!stage_ || !stage_->IsReady()) {
+		transform_.translate = VecAdd(transform_.translate, delta);
+		return;
+	}
+	const Vector3 feet = { transform_.translate.x, GetFeetY(), transform_.translate.z };
+	Vector3 limited = delta;
+	limited.y = std::min(limited.y, std::max(playAreaTop_ - feet.y, 0.0f));
+	const Vector3 moved = VecSub(stage_->MoveBody(feet, limited, bodyRadius_, bodyHeight_, stepHeight_), feet);
+	transform_.translate = VecAdd(transform_.translate, moved);
+
+	// 壁に当たった分だけ速度を落とす（押し戻しで加速はさせない）
+	if (dt > 1e-5f) {
+		const float speed = std::sqrt(velocity_.x * velocity_.x + velocity_.z * velocity_.z);
+		const float movedSpeed = std::sqrt(moved.x * moved.x + moved.z * moved.z) / dt;
+		if (movedSpeed < speed * 0.98f && movedSpeed > 1e-4f) {
+			velocity_.x = moved.x / dt;
+			velocity_.z = moved.z / dt;
+		}
+		else if (movedSpeed <= 1e-4f) {
+			velocity_.x = 0.0f;
+			velocity_.z = 0.0f;
+		}
+	}
+	if (delta.y > 0.0f && moved.y < delta.y * 0.5f) {
+		velocity_.y = std::min(velocity_.y, 0.0f); // 天井
+	}
+}
+
+void Player::UpdateFloor(float fromFeetY) {
+	if (!stage_ || !stage_->IsReady()) { return; }
+	const StageFloor floor = stage_->FindFloor(transform_.translate.x, transform_.translate.z, fromFeetY + stepHeight_);
+	if (floor.hit) {
+		groundY_ = floor.y;
+		isFloorWater_ = floor.isWater;
+	}
+}
+
+void Player::UpdateWaterContact(float dt) {
+	if (!onWaterContactCallback_) { return; }
+	const float heightAboveFloor = transform_.translate.y - groundY_;
+	const bool isTouching = isFloorWater_ && heightAboveFloor < 0.4f && state_ != PlayerAnimState::TreeClingIdle;
+	Vector3 contactPos = { transform_.translate.x, groundY_, transform_.translate.z };
+
+	if (isTouching && !wasTouchingWater_) {
+		// 踏み込み・着水: 落ちた高さに応じて大きくする
+		onWaterContactCallback_(contactPos, velocity_, std::clamp(0.7f + landingSpeed_ * 0.07f, 0.7f, 1.6f));
+		waterStepDistance_ = 0.0f;
+		waterIdleTime_ = 0.0f;
+	}
+	else if (isTouching) {
+		const float speed = std::sqrt(velocity_.x * velocity_.x + velocity_.z * velocity_.z);
+		waterStepDistance_ += speed * dt;
+		waterIdleTime_ += dt;
+		if (waterStepDistance_ >= 0.8f) {
+			// 1歩ごとに左右の足元へ交互に出す
+			constexpr float kFootOffset = 0.12f;
+			contactPos.x += std::cos(facingYaw_) * kFootOffset * waterFootSide_;
+			contactPos.z -= std::sin(facingYaw_) * kFootOffset * waterFootSide_;
+			waterFootSide_ = -waterFootSide_;
+			waterStepDistance_ = 0.0f;
+			waterIdleTime_ = 0.0f;
+			onWaterContactCallback_(contactPos, velocity_, std::clamp(speed / 20.0f, 0.3f, 0.6f));
+		}
+		else if (waterIdleTime_ >= 1.3f) {
+			waterIdleTime_ = 0.0f;
+			onWaterContactCallback_(contactPos, { 0.0f, 0.0f, 0.0f }, 0.15f); // 静止中の弱い波紋
+		}
+	}
+	wasTouchingWater_ = isTouching;
+}
+
+void Player::CancelGrapple() {
+	grapplePhase_ = GrapplePhase::None;
+	currentVineLengthScale_ = 1.0f;
+	velocity_ = { 0.0f, 0.0f, 0.0f };
+	isGrounded_ = false;
+	TransitionTo(PlayerAnimState::Jump, 0.2f, true);
 }
 
 const char* Player::GetStateName() const {
@@ -375,7 +467,8 @@ void Player::TransitionTo(PlayerAnimState nextState, float blendDuration, bool f
 }
 
 void Player::TriggerSkill1PlantSeeds() {
-	if (state_ == PlayerAnimState::Skill2_VineGrapple) { return; }
+	// 突進中・木に掴まっている間は使用不可
+	if (state_ == PlayerAnimState::Skill2_VineGrapple || state_ == PlayerAnimState::TreeClingIdle) { return; }
 	skill1TriggeredEffect_ = false;
 	TransitionTo(PlayerAnimState::Skill1_PlantSeeds, 0.14f, true);
 }
@@ -394,6 +487,19 @@ bool Player::FindBestTreeTarget(const std::vector<Vector3>& treeTargets, Vector3
 		float align = dirHoriz.x * forward.x + dirHoriz.z * forward.z;
 		if (align < 0.35f) { continue; } // 前方コーン内の木を優先
 
+		if (stage_ && stage_->IsReady()) {
+			if (tree.y + 2.0f > playAreaTop_) { continue; } // 屋根の上の木には届かない
+			// 建物の向こう側や、足場の無いステージ外の木は選ばない
+			const Vector3 end = {
+				tree.x - dirHoriz.x * 0.6f,
+				std::max(tree.y + 2.0f, transform_.translate.y + 1.0f),
+				tree.z - dirHoriz.z * 0.6f
+			};
+			const Vector3 chest = { transform_.translate.x, GetFeetY() + bodyHeight_ * 0.7f, transform_.translate.z };
+			float t = 0.0f;
+			if (stage_->Raycast(chest, end, t) || !stage_->FindFloor(end.x, end.z, end.y).hit) { continue; }
+		}
+
 		float score = align * 100.0f - dist;
 		if (score > bestScore) {
 			bestScore = score;
@@ -404,20 +510,134 @@ bool Player::FindBestTreeTarget(const std::vector<Vector3>& treeTargets, Vector3
 	return found;
 }
 
-void Player::TriggerSkill2VineGrapple(const std::vector<Vector3>& treeTargets) {
-	grappleStartPos_ = transform_.translate;
-	Vector3 target{};
-	if (FindBestTreeTarget(treeTargets, target)) {
-		grappleTargetPos_ = target;
-		// 少し高い位置の幹に掴まるよう調整
-		grappleTargetPos_.y = std::max(grappleTargetPos_.y + 2.0f, transform_.translate.y + 1.0f);
+PlayerViewHint Player::GetViewHint() const {
+	if (state_ == PlayerAnimState::TreeClingIdle) {
+		return PlayerViewHint::TreeFirstPerson;
+	}
+	if (state_ == PlayerAnimState::Skill2_VineGrapple && grapplePhase_ == GrapplePhase::CameraDash) {
+		return PlayerViewHint::DashSide;
+	}
+	return PlayerViewHint::ThirdPerson;
+}
+
+Vector3 Player::GetFacePosition() const {
+	const Matrix4x4 world = MakeAffineMatrix(transform_.scale, transform_.rotate, transform_.translate);
+	Vector3 local = { 0.0f, 0.85f, 0.0f }; // head ボーンが無い場合のおおよその顔の高さ
+	if (baseModel_) {
+		const auto& skeleton = baseModel_->skeleton;
+		auto it = skeleton.jointMap.find("head");
+		if (it != skeleton.jointMap.end() && static_cast<size_t>(it->second) < skeleton.joints.size()) {
+			// ボーン原点は首の付け根なので、ボーンのY軸方向へ少し上げて顔の中心にする
+			constexpr float kFaceUp = 0.12f;
+			const Matrix4x4& m = skeleton.joints[it->second].skeletonSpaceMatrix;
+			local = {
+				m.m[3][0] + m.m[1][0] * kFaceUp,
+				m.m[3][1] + m.m[1][1] * kFaceUp,
+				m.m[3][2] + m.m[1][2] * kFaceUp
+			};
+		}
+	}
+	return {
+		local.x * world.m[0][0] + local.y * world.m[1][0] + local.z * world.m[2][0] + world.m[3][0],
+		local.x * world.m[0][1] + local.y * world.m[1][1] + local.z * world.m[2][1] + world.m[3][1],
+		local.x * world.m[0][2] + local.y * world.m[1][2] + local.z * world.m[2][2] + world.m[3][2]
+	};
+}
+
+float Player::GetTreeOutwardYaw() const {
+	return std::atan2(treeClingNormal_.x, treeClingNormal_.z);
+}
+
+void Player::StartCameraDash() {
+	dashDir_ = VecNormalize(cameraForward_, { std::sin(facingYaw_), 0.0f, std::cos(facingYaw_) });
+	facingYaw_ = std::atan2(dashDir_.x, dashDir_.z);
+	grapplePhase_ = GrapplePhase::CameraDash;
+	grapplePhaseTime_ = 0.0f;
+	currentVineLengthScale_ = 1.0f; // 突進では枝を伸ばさない
+	velocity_ = { 0.0f, 0.0f, 0.0f };
+	isGrounded_ = false;
+	TransitionTo(PlayerAnimState::Skill2_VineGrapple, 0.12f, true);
+}
+
+void Player::UpdateCameraDash(float dt) {
+	const float prevFeetY = GetFeetY();
+	const bool isThrusting = (grapplePhaseTime_ < dashDuration_);
+	if (isThrusting) {
+		const float ramp = SmoothStep01(grapplePhaseTime_ / std::max(dashRampTime_, 0.01f));
+		velocity_ = VecMul(dashDir_, dashSpeed_ * ramp);
 	}
 	else {
-		// 前方に木が無い場合はプレイヤー正面方向へまっすぐ伸びるテスト動作
-		Vector3 fwd = { std::sin(facingYaw_), 0.15f, std::cos(facingYaw_) };
-		fwd = VecNormalize(fwd);
-		grappleTargetPos_ = VecAdd(transform_.translate, VecMul(fwd, grappleDefaultDist_));
+		// 直進後は通常の移動速度まで減速しながら落下する
+		const float horizSpeed = std::sqrt(velocity_.x * velocity_.x + velocity_.z * velocity_.z);
+		if (horizSpeed > moveSpeed_) {
+			const float scale = LerpFloat(horizSpeed, moveSpeed_, 1.0f - std::exp(-3.0f * dt)) / horizSpeed;
+			velocity_.x *= scale;
+			velocity_.z *= scale;
+		}
+		if (velocity_.y > 0.0f) {
+			velocity_.y *= std::exp(-4.0f * dt); // 上向き突進で飛びすぎないよう抑える
+		}
+		velocity_.y -= gravity_ * dt;
 	}
+	const float expected = std::sqrt(velocity_.x * velocity_.x + velocity_.z * velocity_.z);
+	MoveWithCollision(VecMul(velocity_, dt), dt);
+	if (isThrusting && expected > 2.0f) {
+		const float actual = std::sqrt(velocity_.x * velocity_.x + velocity_.z * velocity_.z);
+		if (actual < expected * 0.35f) {
+			grapplePhaseTime_ = dashDuration_; // 壁に正面から当たったら直進をやめて落下する
+		}
+	}
+	UpdateFloor(std::max(prevFeetY, GetFeetY()));
+
+	const float landY = groundY_ + currentHoverOffset_;
+	if (transform_.translate.y <= landY) {
+		transform_.translate.y = landY;
+		// 地面すれすれの水平突進は、直進が終わるまで着地扱いにしない
+		if (!isThrusting || dashDir_.y < -0.1f) {
+			const float horizSpeed = std::sqrt(velocity_.x * velocity_.x + velocity_.z * velocity_.z);
+			if (horizSpeed > moveSpeed_) {
+				velocity_.x *= moveSpeed_ / horizSpeed;
+				velocity_.z *= moveSpeed_ / horizSpeed;
+			}
+			velocity_.y = 0.0f;
+			isGrounded_ = true;
+			groundVisualY_ = groundY_;
+			grapplePhase_ = GrapplePhase::None;
+			TransitionTo(PlayerAnimState::MoveFloat, 0.25f);
+			return;
+		}
+	}
+
+	const float horiz = std::sqrt(velocity_.x * velocity_.x + velocity_.z * velocity_.z);
+	const float travelPitch = std::atan2(-velocity_.y, std::max(horiz, 1.0f));
+	const float rotBlend = std::min(1.0f, dt * 10.0f);
+	transform_.rotate.x = LerpFloat(transform_.rotate.x, travelPitch * 0.4f + grappleBodyRotOffset_.x, rotBlend);
+	transform_.rotate.y = WrapAngle(facingYaw_ + modelYawOffset_ + grappleBodyRotOffset_.y);
+	transform_.rotate.z = LerpFloat(transform_.rotate.z, grappleBodyRotOffset_.z, rotBlend);
+}
+
+void Player::TriggerSkill2VineGrapple(const std::vector<Vector3>& treeTargets) {
+	if (treeTargets.empty()) {
+		DebugConsole::LogInfo("Skill2 unavailable: no plants have grown yet (use Skill1 first).");
+		return;
+	}
+	// 木に掴まっている間は、枝を使わずカメラの向いている方向へ突進する
+	if (state_ == PlayerAnimState::TreeClingIdle) {
+		StartCameraDash();
+		return;
+	}
+	if (GetViewHint() == PlayerViewHint::DashSide) { return; } // 突進中の再発動は無効
+
+	Vector3 target{};
+	if (!FindBestTreeTarget(treeTargets, target)) {
+		DebugConsole::LogInfo("Skill2 unavailable: no reachable tree in front of the player.");
+		return;
+	}
+	grappleStartPos_ = transform_.translate;
+	grappleTargetPos_ = target;
+	// 少し高い位置の幹に掴まるよう調整
+	grappleTargetPos_.y = std::max(grappleTargetPos_.y + 2.0f, transform_.translate.y + 1.0f);
+	grappleBlockedTime_ = 0.0f;
 
 	Vector3 diff = VecSub(grappleTargetPos_, grappleStartPos_);
 	grappleDir_ = VecNormalize(diff, { std::sin(facingYaw_), 0.0f, std::cos(facingYaw_) });
@@ -466,6 +686,7 @@ void Player::ResetToIdle() {
 	currentVineLengthScale_ = 1.0f;
 	velocity_ = { 0.0f, 0.0f, 0.0f };
 	isGrounded_ = true;
+	groundVisualY_ = groundY_;
 	transform_.translate.y = groundY_;
 	TransitionTo(PlayerAnimState::Idle, 0.22f, true);
 }
@@ -474,9 +695,13 @@ void Player::Update(
 	float deltaTime,
 	Input* input,
 	float cameraYaw,
+	const Vector3& cameraForward,
 	const std::vector<Vector3>& treeTargets)
 {
 	if (!baseModel_) { return; }
+	cameraForward_ = cameraForward;
+	treeTargets_ = treeTargets;
+	landingSpeed_ = std::max(-velocity_.y, 0.0f);
 
 	const float dt = std::clamp(deltaTime, 0.0f, 0.05f);
 	stateTime_ += dt;
@@ -534,6 +759,7 @@ void Player::Update(
 		break;
 	}
 
+	UpdateWaterContact(dt);
 	UpdateSkeletonBlend(dt);
 }
 
@@ -642,7 +868,10 @@ void Player::UpdateSkill1(float dt) {
 void Player::UpdateSkill2(float dt) {
 	grapplePhaseTime_ += dt;
 
-	if (grapplePhase_ == GrapplePhase::ExtendVine) {
+	if (grapplePhase_ == GrapplePhase::CameraDash) {
+		UpdateCameraDash(dt);
+	}
+	else if (grapplePhase_ == GrapplePhase::ExtendVine) {
 		// 頭の枝をプレイヤー正面へまっすぐ伸ばすフェーズ
 		float t = SmoothStep01(grapplePhaseTime_ / std::max(grappleExtendDuration_, 0.05f));
 		currentVineLengthScale_ = LerpFloat(1.0f, vineMaxLengthScale_, t);
@@ -665,9 +894,8 @@ void Player::UpdateSkill2(float dt) {
 
 		float step = grapplePullSpeed_ * dt;
 		if (dist <= step + 0.6f) {
-			// 木に到達 → TreeClingIdle へスムーズ移行
+			// 木に到達 → TreeClingIdle へスムーズ移行（位置合わせは UpdateTreeCling の補間に任せる）
 			treeClingAnchorPos_ = VecAdd(grappleTargetPos_, VecMul(treeClingNormal_, 0.6f));
-			transform_.translate = VecAdd(treeClingAnchorPos_, treeClingSurfaceOffset_);
 			grapplePhase_ = GrapplePhase::None;
 			currentVineLengthScale_ = 1.0f;
 			TransitionTo(PlayerAnimState::TreeClingIdle, 0.16f, true);
@@ -675,7 +903,14 @@ void Player::UpdateSkill2(float dt) {
 		}
 
 		Vector3 dir = VecMul(toTarget, 1.0f / dist);
-		transform_.translate = VecAdd(transform_.translate, VecMul(dir, step));
+		MoveWithCollision(VecMul(dir, step), dt);
+		UpdateFloor(GetFeetY());
+		const float newDist = VecLength(VecSub(grappleTargetPos_, transform_.translate));
+		grappleBlockedTime_ = (dist - newDist < step * 0.3f) ? grappleBlockedTime_ + dt : 0.0f;
+		if (grappleBlockedTime_ > 0.12f) {
+			CancelGrapple(); // 建物に引っかかったら諦めて落下する
+			return;
+		}
 
 		// 残り距離に応じて枝の長さを自然に戻す
 		float remainRatio = std::clamp(dist / totalDist, 0.0f, 1.0f);
@@ -694,6 +929,7 @@ void Player::UpdateTreeCling(float dt, Input* input, float cameraYaw) {
 	// 木に足が着いた位置へ固定し、コード調整可能な角度で体を斜めに保つ
 	Vector3 targetPos = VecAdd(treeClingAnchorPos_, treeClingSurfaceOffset_);
 	transform_.translate = VecLerp(transform_.translate, targetPos, std::min(1.0f, dt * 14.0f));
+	UpdateFloor(GetFeetY());
 
 	// 木側を向く（または離れる向き）+ 調整用角度オフセット
 	float clingYaw = std::atan2(-treeClingNormal_.x, -treeClingNormal_.z) + treeClingBodyRotOffset_.y;
@@ -713,8 +949,8 @@ void Player::UpdateTreeCling(float dt, Input* input, float cameraYaw) {
 		return;
 	}
 
-	// WASD 入力で木から離れて浮遊移動へスムーズ移行
-	if (input->PushKey(DIK_W) || input->PushKey(DIK_S) || input->PushKey(DIK_A) || input->PushKey(DIK_D)) {
+	// WASD を押し直したら木から離れる（押しっぱなしで到達した瞬間に離れないよう Trigger で判定）
+	if (input->TriggerKey(DIK_W) || input->TriggerKey(DIK_S) || input->TriggerKey(DIK_A) || input->TriggerKey(DIK_D)) {
 		isGrounded_ = (transform_.translate.y <= groundY_ + 0.05f);
 		velocity_ = VecMul(treeClingNormal_, moveSpeed_ * 0.45f);
 		facingYaw_ = cameraYaw;
@@ -723,9 +959,9 @@ void Player::UpdateTreeCling(float dt, Input* input, float cameraYaw) {
 }
 
 void Player::UpdatePhysicsAndTransform(float dt) {
-	// 水平移動
-	transform_.translate.x += velocity_.x * dt;
-	transform_.translate.z += velocity_.z * dt;
+	// 水平移動（建物に沿って滑る）
+	const float prevFeetY = GetFeetY();
+	MoveWithCollision({ velocity_.x * dt, 0.0f, velocity_.z * dt }, dt);
 
 	// 精霊の空中浮遊オフセット（MoveFloat中は少し高めにふわふわ浮かぶ）
 	float targetHover = 0.0f;
@@ -735,16 +971,34 @@ void Player::UpdatePhysicsAndTransform(float dt) {
 	else if (state_ == PlayerAnimState::Idle) {
 		targetHover = (floatHoverHeight_ * 0.4f) + std::sin(floatPhase_ * 0.7f) * (floatBobAmplitude_ * 0.45f);
 	}
+	if (isFloorWater_) {
+		targetHover *= 0.15f; // 水面では足先が水に触れる高さまで下げる
+	}
+
+	if (isGrounded_) {
+		const float prevGroundY = groundY_;
+		UpdateFloor(groundY_);
+		if (prevGroundY - groundY_ > stepHeight_ + 0.05f) {
+			// 段差より大きく床が下がった: 踏み外して落下
+			isGrounded_ = false;
+			velocity_.y = 0.0f;
+			if (state_ == PlayerAnimState::Idle || state_ == PlayerAnimState::MoveFloat) {
+				TransitionTo(PlayerAnimState::Jump, 0.25f, true);
+			}
+		}
+	}
 	currentHoverOffset_ = LerpFloat(currentHoverOffset_, targetHover, std::min(1.0f, dt * 8.0f));
 
 	if (!isGrounded_) {
 		velocity_.y -= gravity_ * dt;
-		transform_.translate.y += velocity_.y * dt;
+		MoveWithCollision({ 0.0f, velocity_.y * dt, 0.0f }, 0.0f);
+		UpdateFloor(std::max(prevFeetY, GetFeetY()));
 
 		if (transform_.translate.y <= groundY_ + currentHoverOffset_) {
 			transform_.translate.y = groundY_ + currentHoverOffset_;
 			velocity_.y = 0.0f;
 			isGrounded_ = true;
+			groundVisualY_ = groundY_;
 
 			if (state_ == PlayerAnimState::Jump) {
 				float horizSpeed = std::sqrt(velocity_.x * velocity_.x + velocity_.z * velocity_.z);
@@ -753,7 +1007,8 @@ void Player::UpdatePhysicsAndTransform(float dt) {
 		}
 	}
 	else {
-		transform_.translate.y = groundY_ + currentHoverOffset_;
+		groundVisualY_ = LerpFloat(groundVisualY_, groundY_, 1.0f - std::exp(-22.0f * dt));
+		transform_.translate.y = groundVisualY_ + currentHoverOffset_;
 	}
 
 	// 姿勢を滑らかに反映
@@ -918,13 +1173,14 @@ void Player::DrawImGui() {
 		ImGui::SameLine();
 		if (ImGui::Button("Skill1 Plant (1)")) { TriggerSkill1PlantSeeds(); }
 		ImGui::SameLine();
-		if (ImGui::Button("Skill2 Vine (2)")) { TriggerSkill2VineGrapple({}); }
+		if (ImGui::Button("Skill2 Vine (2)")) { TriggerSkill2VineGrapple(treeTargets_); }
 		if (ImGui::Button("TreeCling (3)")) { TriggerTreeClingTest(); }
 		ImGui::SameLine();
 		if (ImGui::Button("Victory (4)")) { TriggerVictory(); }
 		ImGui::SameLine();
 		if (ImGui::Button("Defeat (5)")) { TriggerDefeat(); }
 		ImGui::TextDisabled("Controls in Player Camera: WASD Move, Space Jump, 1 Skill1, 2 Skill2, 3 Cling, 4 Win, 5 Lose");
+		ImGui::TextDisabled("On Tree: Arrow / Right-Drag Look, 2 Dash to view direction (Skill1 disabled)");
 	}
 
 	if (ImGui::CollapsingHeader("Movement & Float Tuning")) {
@@ -955,6 +1211,8 @@ void Player::DrawImGui() {
 		ImGui::Combo("Vine Extend Axis", &vineLengthAxis_, axisNames, IM_ARRAYSIZE(axisNames));
 		ImGui::DragFloat("Vine Max Scale", &vineMaxLengthScale_, 0.2f, 1.0f, 40.0f);
 		ImGui::DragFloat("Grapple Speed", &grapplePullSpeed_, 0.5f, 5.0f, 100.0f);
+		ImGui::DragFloat("Dash Speed", &dashSpeed_, 0.5f, 3.0f, 60.0f);
+		ImGui::DragFloat("Dash Duration", &dashDuration_, 0.01f, 0.1f, 3.0f);
 		ImGui::DragFloat3("Grapple Body Rot", &grappleBodyRotOffset_.x, 0.02f);
 		ImGui::Separator();
 		ImGui::DragFloat3("TreeCling Body Rot", &treeClingBodyRotOffset_.x, 0.02f);

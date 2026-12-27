@@ -1,6 +1,7 @@
 #include "Engine/Base/Framework.h"
 #include "Engine/Base/SceneManager.h"
 #include "Engine/3d/DebugDraw.h"
+#include "Engine/3d/SceneEnvironment.h"
 #include "Engine/2d/DebugConsole.h"
 
 void Framework::Initialize()
@@ -52,8 +53,18 @@ void Framework::Initialize()
 		rootSignature_.Get(),
 		vertexShaderBlob.Get(),
 		pixelShaderBlob.Get(),
-		DXGI_FORMAT_R8G8B8A8_UNORM_SRGB,
+		kSceneColorFormat,
 		DXGI_FORMAT_D24_UNORM_S8_UINT
+	);
+
+	// 影・空・霧・水面の演出（Object3D シェーダーが参照するため、描画前に必ず初期化する）
+	SceneEnvironment::GetInstance()->Initialize(
+		dxCommon_.get(),
+		srvManager_.get(),
+		rootSignature_.Get(),
+		dxcUtils_.Get(),
+		dxcCompiler_.Get(),
+		dxcIncludeHandler_.Get()
 	);
 
 	Time::Initialize();
@@ -112,6 +123,7 @@ void Framework::Finalize()
 	SceneManager::GetInstance()->Finalize();
 	ModelLoader::Finalize();
 	LightManger::GetInstance()->Finalize();
+	SceneEnvironment::GetInstance()->Finalize();
 	PostProcessManager::GetInstance()->Finalize();
 	DebugDraw::GetInstance()->Finalize();
 	sceneFactory_.reset();
@@ -193,7 +205,7 @@ void Framework::CreateRootSignature()
 	descriptorRange[0].RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV;
 	descriptorRange[0].OffsetInDescriptorsFromTableStart = D3D12_DESCRIPTOR_RANGE_OFFSET_APPEND;
 
-	D3D12_ROOT_PARAMETER rootParameters[8] = {};
+	D3D12_ROOT_PARAMETER rootParameters[11] = {};
 	// [0] Material (b0 / Pixel)
 	rootParameters[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_CBV;
 	rootParameters[0].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
@@ -235,10 +247,28 @@ void Framework::CreateRootSignature()
 	rootParameters[7].ShaderVisibility = D3D12_SHADER_VISIBILITY_VERTEX;
 	rootParameters[7].Descriptor.ShaderRegister = 1;
 
+	// [8] Environment (b5 / 全シェーダー)
+	rootParameters[8].ParameterType = D3D12_ROOT_PARAMETER_TYPE_CBV;
+	rootParameters[8].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
+	rootParameters[8].Descriptor.ShaderRegister = 5;
+
+	// [9] シャドウマップ (t1 / Pixel), [10] Scene の深度 (t2 / Pixel)
+	D3D12_DESCRIPTOR_RANGE environmentRanges[2] = {};
+	for (UINT i = 0; i < _countof(environmentRanges); ++i) {
+		environmentRanges[i].BaseShaderRegister = 1 + i;
+		environmentRanges[i].NumDescriptors = 1;
+		environmentRanges[i].RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV;
+		environmentRanges[i].OffsetInDescriptorsFromTableStart = D3D12_DESCRIPTOR_RANGE_OFFSET_APPEND;
+		rootParameters[9 + i].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+		rootParameters[9 + i].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
+		rootParameters[9 + i].DescriptorTable.pDescriptorRanges = &environmentRanges[i];
+		rootParameters[9 + i].DescriptorTable.NumDescriptorRanges = 1;
+	}
+
 	descriptionRootSignature.pParameters = rootParameters;
 	descriptionRootSignature.NumParameters = _countof(rootParameters);
 
-	D3D12_STATIC_SAMPLER_DESC staticSamplers[1] = {};
+	D3D12_STATIC_SAMPLER_DESC staticSamplers[2] = {};
 	staticSamplers[0].Filter = D3D12_FILTER_MIN_MAG_MIP_LINEAR;
 	staticSamplers[0].AddressU = D3D12_TEXTURE_ADDRESS_MODE_WRAP;
 	staticSamplers[0].AddressV = D3D12_TEXTURE_ADDRESS_MODE_WRAP;
@@ -247,6 +277,17 @@ void Framework::CreateRootSignature()
 	staticSamplers[0].MaxLOD = D3D12_FLOAT32_MAX;
 	staticSamplers[0].ShaderRegister = 0;
 	staticSamplers[0].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
+
+	// s1: 影の比較用（影の範囲の外は「影なし」とする）
+	staticSamplers[1].Filter = D3D12_FILTER_COMPARISON_MIN_MAG_LINEAR_MIP_POINT;
+	staticSamplers[1].AddressU = D3D12_TEXTURE_ADDRESS_MODE_BORDER;
+	staticSamplers[1].AddressV = D3D12_TEXTURE_ADDRESS_MODE_BORDER;
+	staticSamplers[1].AddressW = D3D12_TEXTURE_ADDRESS_MODE_BORDER;
+	staticSamplers[1].BorderColor = D3D12_STATIC_BORDER_COLOR_OPAQUE_WHITE;
+	staticSamplers[1].ComparisonFunc = D3D12_COMPARISON_FUNC_LESS_EQUAL;
+	staticSamplers[1].MaxLOD = D3D12_FLOAT32_MAX;
+	staticSamplers[1].ShaderRegister = 1;
+	staticSamplers[1].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
 
 	descriptionRootSignature.pStaticSamplers = staticSamplers;
 	descriptionRootSignature.NumStaticSamplers = _countof(staticSamplers);

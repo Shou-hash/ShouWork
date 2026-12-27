@@ -46,6 +46,9 @@ Microsoft::WRL::ComPtr<ID3D12Resource> UploadTextureData(
 // =========================================================
 // 2. DirectX12 基盤クラスの定義
 // =========================================================
+// オフスクリーン Scene の色形式。日なたと日陰の明暗差を潰さないよう HDR で描き、ポストプロセスで画面用に変換する
+inline constexpr DXGI_FORMAT kSceneColorFormat = DXGI_FORMAT_R16G16B16A16_FLOAT;
+
 class DirectXCommon {
 public:
 	// DirectX12基盤の初期化
@@ -57,6 +60,14 @@ public:
 	// オフスクリーン3D描画の開始・終了
 	void PreDrawScene();
 	void PostDrawScene();
+
+	// 描画先をオフスクリーン Scene に戻す（影の描画などで別の描画先に切り替えた後に使う）
+	void BindSceneRenderTarget();
+
+	// Scene の深度をシェーダーから読める状態にする / 書き込める状態へ戻す
+	void BeginSceneDepthRead();
+	void EndSceneDepthRead();
+	D3D12_GPU_DESCRIPTOR_HANDLE GetSceneDepthSrvHandle() const { return sceneDepthSrvHandleGPU_; }
 
 	// バックバッファ描画の前処理・後処理
 	void PreDraw();
@@ -123,6 +134,7 @@ private:
 	Microsoft::WRL::ComPtr<ID3D12Resource> sceneDepthResource_;
 	D3D12_CPU_DESCRIPTOR_HANDLE sceneRtvHandle_{};
 	D3D12_CPU_DESCRIPTOR_HANDLE sceneDsvHandle_{};
+	D3D12_GPU_DESCRIPTOR_HANDLE sceneDepthSrvHandleGPU_{};
 	D3D12_GPU_DESCRIPTOR_HANDLE sceneSrvHandleGPU_{};
 	uint32_t sceneSrvIndex_ = UINT32_MAX;
 

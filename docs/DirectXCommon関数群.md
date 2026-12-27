@@ -57,8 +57,10 @@ file: Engine/base/DirectXCommon.h / Engine/base/DirectXCommon.cpp
 | 関数 | 内容 |
 |---|---|
 | `Initialize(winApp)` | FPS固定 → Device (`_DEBUG` 時は **DebugLayer + GPU-Based Validation 有効**、`HIGH_PERFORMANCE` アダプタ、FL `12_2→12_1→12_0`) → Command → SwapChain (`R8G8B8A8_UNORM`, 2枚, `FLIP_DISCARD`, `DXGI_MWA_NO_ALT_ENTER`) → RTV (**3個**: SwapChain 2 + Scene 1) / SRV (**128個**) → Depth/DSV (**2個**: Main + Scene, `D24_UNORM_S8_UINT`) → Fence |
-| `InitializeSceneRenderTarget(srvManager)` | `sceneRenderTarget_` を **`R8G8B8A8_TYPELESS`** で作成（初期 `PIXEL_SHADER_RESOURCE`, クリア `{0.1,0.25,0.5,1.0}`）。クリア値は `UNORM_SRGB` だが、**RTV/SRV は `R8G8B8A8_UNORM`** |
+| `InitializeSceneRenderTarget(srvManager)` | `sceneRenderTarget_` を **`kSceneColorFormat`（`R16G16B16A16_FLOAT`）** で作成（初期 `PIXEL_SHADER_RESOURCE`, クリア `{0.1,0.25,0.5,1.0}`）。明るさ 1 を超える色を保持し、[[PostProcessManager]] で画面用に変換する。Scene 深度は `R24G8_TYPELESS` で作り、DSV（`D24_UNORM_S8_UINT`）と SRV（`R24_UNORM_X8_TYPELESS`）の両方を持つ |
 | `PreDrawScene()` / `PostDrawScene()` | `PIXEL_SHADER_RESOURCE <-> RENDER_TARGET` バリア遷移。Viewport/Scissor は固定 `WinApp::kWindowWidth × kWindowHeight` |
+| `BindSceneRenderTarget()` | 描画先・Viewport・Scissor を Scene RT に戻す（影の描画後など） |
+| `BeginSceneDepthRead()` / `EndSceneDepthRead()` | Scene 深度をシェーダーから読める状態にする / 書き込みへ戻す。`GetSceneDepthSrvHandle()` で参照する → [[SceneEnvironment]] |
 | `GetSceneSrvHandle()` / `GetSceneRawSrvHandle()` / `SetSceneDisplaySrvHandle(h)` | `sceneDisplaySrvHandleGPU_` 設定済みなら `GetSceneSrvHandle()` はそちら（ポストプロセス出力）を返す |
 | `PreDraw()` / `PostDraw()` | `PRESENT <-> RENDER_TARGET` 遷移。Viewport/Scissor は `backBufferWidth_/Height_`。`PostDraw` で `Close` → `Execute` → `Present(1,0)` → **毎フレーム Fence 完了待機** → `UpdateFixFPS()` (`sleep_for(1us)` ループで `1/60s`) → Allocator/List リセット |
 | `ResizeSwapChain(w, h)` | 0 または同サイズなら無視。`WaitForGPU()` 後、SwapChain 2枚と Main 深度のみ再生成（**Scene RT / 深度はリサイズしない**） |
@@ -68,7 +70,6 @@ file: Engine/base/DirectXCommon.h / Engine/base/DirectXCommon.cpp
 | `GetSrvDescriptorHeap` / `GetDescriptorSize` / `GetSrvIndexCounter` | 旧 SRV ヒープ関連 |
 
 > [!warning] 確認ポイント
-> - **`sceneRtvHandle_` フォーマット不一致**: `clearValue.Format`（とコメント）が `UNORM_SRGB` なのに対し、`rtvDesc.Format` は `UNORM`。[[Framework]] は [[BlendManager]] へ `UNORM_SRGB` を渡しているため一致確認が必要。
 > - 旧 SRV ヒープ（**128 個**）は残っているが SRV の確保には使われない。テクスチャ・ImGui・Scene RT・PostProcess 等は [[SrvManager]] の 2048 枠を共有する。
 > - 単一 `commandAllocator_` を毎フレーム Fence 待機で再利用しているため CPU/GPU 並列実行は行われていない。
 

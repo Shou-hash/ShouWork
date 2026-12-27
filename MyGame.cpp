@@ -1,6 +1,7 @@
 #include "MyGame.h"
 #include "SceneFactory.h"
 #include "Engine/Base/SceneManager.h"
+#include "Engine/3d/SceneEnvironment.h"
 
 void MyGame::Initialize()
 {
@@ -27,6 +28,7 @@ void MyGame::Draw()
 	dxCommon_->PreDrawScene();
 	srvManager_->PreDraw();
 	dxCommon_->GetCommandList()->SetGraphicsRootSignature(rootSignature_.Get());
+	SceneEnvironment::GetInstance()->Bind(dxCommon_->GetCommandList());
 	SceneManager::GetInstance()->Draw();
 	dxCommon_->PostDrawScene();
 
@@ -57,6 +59,7 @@ void MyGame::Draw()
 	dxCommon_->PreDrawScene();
 	srvManager_->PreDraw();
 	dxCommon_->GetCommandList()->SetGraphicsRootSignature(rootSignature_.Get());
+	SceneEnvironment::GetInstance()->Bind(dxCommon_->GetCommandList());
 	SceneManager::GetInstance()->Draw();
 	dxCommon_->PostDrawScene();
 

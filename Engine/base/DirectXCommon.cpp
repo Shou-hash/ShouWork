@@ -887,13 +887,13 @@ void DirectXCommon::UpdateFixFPS() {
 }
 
 void DirectXCommon::InitializeSceneRenderTarget(SrvManager* srvManager) {
-	// 1. オフスクリーンカラーテクスチャ作成（RTV=SRGB / SRV=UNORM 両立のため TYPELESS）
+	// 1. オフスクリーンカラーテクスチャ作成（HDR）
 	D3D12_RESOURCE_DESC texDesc{};
 	texDesc.Width = WinApp::kWindowWidth;
 	texDesc.Height = WinApp::kWindowHeight;
 	texDesc.MipLevels = 1;
 	texDesc.DepthOrArraySize = 1;
-	texDesc.Format = DXGI_FORMAT_R8G8B8A8_TYPELESS;
+	texDesc.Format = kSceneColorFormat;
 	texDesc.SampleDesc.Count = 1;
 	texDesc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
 	texDesc.Flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
@@ -902,7 +902,7 @@ void DirectXCommon::InitializeSceneRenderTarget(SrvManager* srvManager) {
 	heapProps.Type = D3D12_HEAP_TYPE_DEFAULT;
 
 	D3D12_CLEAR_VALUE clearValue{};
-	clearValue.Format = DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
+	clearValue.Format = kSceneColorFormat;
 	clearValue.Color[0] = 0.1f;
 	clearValue.Color[1] = 0.25f;
 	clearValue.Color[2] = 0.5f;
@@ -921,14 +921,14 @@ void DirectXCommon::InitializeSceneRenderTarget(SrvManager* srvManager) {
 	UINT rtvInc = device_->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_RTV);
 	sceneRtvHandle_ = GetCPUDescriptorHandle(rtvDescriptorHeap_.Get(), rtvInc, 2);
 	D3D12_RENDER_TARGET_VIEW_DESC rtvDesc{};
-	rtvDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+	rtvDesc.Format = kSceneColorFormat;
 	rtvDesc.ViewDimension = D3D12_RTV_DIMENSION_TEXTURE2D;
 	device_->CreateRenderTargetView(sceneRenderTarget_.Get(), &rtvDesc, sceneRtvHandle_);
 
 	// SRV作成（SrvManagerのヒープから確保してImGui::Imageで使えるようにする）
 	sceneSrvIndex_ = srvManager->Allocate();
 	D3D12_SHADER_RESOURCE_VIEW_DESC srvDesc{};
-	srvDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+	srvDesc.Format = kSceneColorFormat;
 	srvDesc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
 	srvDesc.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
 	srvDesc.Texture2D.MipLevels = 1;
@@ -941,7 +941,7 @@ void DirectXCommon::InitializeSceneRenderTarget(SrvManager* srvManager) {
 	depthDesc.Height = WinApp::kWindowHeight;
 	depthDesc.MipLevels = 1;
 	depthDesc.DepthOrArraySize = 1;
-	depthDesc.Format = DXGI_FORMAT_D24_UNORM_S8_UINT;
+	depthDesc.Format = DXGI_FORMAT_R24G8_TYPELESS; // DSV と SRV の両方で使う
 	depthDesc.SampleDesc.Count = 1;
 	depthDesc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
 	depthDesc.Flags = D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL;
@@ -965,6 +965,33 @@ void DirectXCommon::InitializeSceneRenderTarget(SrvManager* srvManager) {
 	dsvDesc.Format = DXGI_FORMAT_D24_UNORM_S8_UINT;
 	dsvDesc.ViewDimension = D3D12_DSV_DIMENSION_TEXTURE2D;
 	device_->CreateDepthStencilView(sceneDepthResource_.Get(), &dsvDesc, sceneDsvHandle_);
+
+	const uint32_t depthSrvIndex = srvManager->Allocate();
+	srvManager->CreateSRVforTexture2D(depthSrvIndex, sceneDepthResource_.Get(), DXGI_FORMAT_R24_UNORM_X8_TYPELESS, 1);
+	sceneDepthSrvHandleGPU_ = srvManager->GetGPUDescriptorHandle(depthSrvIndex);
+}
+
+void DirectXCommon::BindSceneRenderTarget() {
+	commandList_->OMSetRenderTargets(1, &sceneRtvHandle_, false, &sceneDsvHandle_);
+
+	D3D12_VIEWPORT viewport{ 0.0f, 0.0f, static_cast<float>(WinApp::kWindowWidth), static_cast<float>(WinApp::kWindowHeight), 0.0f, 1.0f };
+	D3D12_RECT scissorRect{ 0, 0, WinApp::kWindowWidth, WinApp::kWindowHeight };
+	commandList_->RSSetViewports(1, &viewport);
+	commandList_->RSSetScissorRects(1, &scissorRect);
+}
+
+void DirectXCommon::BeginSceneDepthRead() {
+	const auto barrier = CD3DX12_RESOURCE_BARRIER::Transition(
+		sceneDepthResource_.Get(), D3D12_RESOURCE_STATE_DEPTH_WRITE, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+	commandList_->ResourceBarrier(1, &barrier);
+	commandList_->OMSetRenderTargets(1, &sceneRtvHandle_, false, nullptr);
+}
+
+void DirectXCommon::EndSceneDepthRead() {
+	const auto barrier = CD3DX12_RESOURCE_BARRIER::Transition(
+		sceneDepthResource_.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_DEPTH_WRITE);
+	commandList_->ResourceBarrier(1, &barrier);
+	BindSceneRenderTarget();
 }
 
 void DirectXCommon::PreDrawScene() {
@@ -975,16 +1002,11 @@ void DirectXCommon::PreDrawScene() {
 	barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_RENDER_TARGET;
 	commandList_->ResourceBarrier(1, &barrier);
 
-	commandList_->OMSetRenderTargets(1, &sceneRtvHandle_, false, &sceneDsvHandle_);
+	BindSceneRenderTarget();
 
 	float clearColor[] = { 0.1f, 0.25f, 0.5f, 1.0f };
 	commandList_->ClearRenderTargetView(sceneRtvHandle_, clearColor, 0, nullptr);
 	commandList_->ClearDepthStencilView(sceneDsvHandle_, D3D12_CLEAR_FLAG_DEPTH, 1.0f, 0, 0, nullptr);
-
-	D3D12_VIEWPORT viewport{ 0.0f, 0.0f, static_cast<float>(WinApp::kWindowWidth), static_cast<float>(WinApp::kWindowHeight), 0.0f, 1.0f };
-	D3D12_RECT scissorRect{ 0, 0, WinApp::kWindowWidth, WinApp::kWindowHeight };
-	commandList_->RSSetViewports(1, &viewport);
-	commandList_->RSSetScissorRects(1, &scissorRect);
 	commandList_->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
 }
 

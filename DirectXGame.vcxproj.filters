@@ -79,6 +79,9 @@
 		<ClCompile Include="PalaceStage.cpp">
 			<Filter>ソースコード</Filter>
 		</ClCompile>
+		<ClCompile Include="StageCollision.cpp">
+			<Filter>ソースコード</Filter>
+		</ClCompile>
 		<ClCompile Include="ExtraModelManager.cpp">
 			<Filter>ソースコード</Filter>
 		</ClCompile>
@@ -111,6 +114,9 @@
 			<Filter>Engine\3d</Filter>
 		</ClCompile>
 		<ClCompile Include="Engine\3d\ModelLoader.cpp">
+			<Filter>Engine\3d</Filter>
+		</ClCompile>
+		<ClCompile Include="Engine\3d\SceneEnvironment.cpp">
 			<Filter>Engine\3d</Filter>
 		</ClCompile>
 		<ClCompile Include="Engine\3d\LightManger.cpp">
@@ -203,6 +209,9 @@
 		<ClInclude Include="PalaceStage.h">
 			<Filter>ヘッダーコード</Filter>
 		</ClInclude>
+		<ClInclude Include="StageCollision.h">
+			<Filter>ヘッダーコード</Filter>
+		</ClInclude>
 		<ClInclude Include="ExtraModelManager.h">
 			<Filter>ヘッダーコード</Filter>
 		</ClInclude>
@@ -251,6 +260,9 @@
 			<Filter>Engine\3d</Filter>
 		</ClInclude>
 		<ClInclude Include="Engine\3d\ModelLoader.h">
+			<Filter>Engine\3d</Filter>
+		</ClInclude>
+		<ClInclude Include="Engine\3d\SceneEnvironment.h">
 			<Filter>Engine\3d</Filter>
 		</ClInclude>
 		<ClInclude Include="Engine\3d\LightManger.h">
@@ -327,6 +339,24 @@
 		<FxCompile Include="Engine\shaders\Object3D.PS.hlsl">
 			<Filter>Engine\shaders</Filter>
 		</FxCompile>
+		<FxCompile Include="Engine\shaders\Atmosphere.PS.hlsl">
+			<Filter>Engine\shaders</Filter>
+		</FxCompile>
+		<FxCompile Include="Engine\shaders\Shadow.PS.hlsl">
+			<Filter>Engine\shaders</Filter>
+		</FxCompile>
+		<FxCompile Include="Engine\shaders\Shadow.VS.hlsl">
+			<Filter>Engine\shaders</Filter>
+		</FxCompile>
+		<FxCompile Include="Engine\shaders\Sky.PS.hlsl">
+			<Filter>Engine\shaders</Filter>
+		</FxCompile>
+		<FxCompile Include="Engine\shaders\Splash.PS.hlsl">
+			<Filter>Engine\shaders</Filter>
+		</FxCompile>
+		<FxCompile Include="Engine\shaders\Splash.VS.hlsl">
+			<Filter>Engine\shaders</Filter>
+		</FxCompile>
 		<FxCompile Include="Engine\shaders\Object3D.VS.hlsl">
 			<Filter>Engine\shaders</Filter>
 		</FxCompile>
@@ -360,6 +390,12 @@
 	</ItemGroup>
 	<ItemGroup>
 		<None Include="Engine\shaders\Object3D.hlsli">
+			<Filter>Engine\shaders</Filter>
+		</None>
+		<None Include="Engine\shaders\Environment.hlsli">
+			<Filter>Engine\shaders</Filter>
+		</None>
+		<None Include="Engine\shaders\Splash.hlsli">
 			<Filter>Engine\shaders</Filter>
 		</None>
 		<None Include="Engine\shaders\Particle.hlsli">

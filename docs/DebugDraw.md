@@ -53,7 +53,7 @@ classDiagram
 | Blend | αブレンド有効（`SRC_ALPHA` / `INV_SRC_ALPHA`, `ADD`, alpha: `ONE` / `ZERO`） |
 | Rasterizer | `CULL_MODE_NONE` / `FILL_MODE_SOLID` |
 | DepthStencil | `DepthEnable = TRUE`, `DepthWriteMask = ALL`, `LESS_EQUAL`, Stencil 無効 |
-| Format / Topology | `R8G8B8A8_UNORM_SRGB` / `D24_UNORM_S8_UINT` / `PRIMITIVE_TOPOLOGY_TYPE_LINE` / MSAA 1 |
+| Format / Topology | `kSceneColorFormat` / `D24_UNORM_S8_UINT` / `PRIMITIVE_TOPOLOGY_TYPE_LINE` / MSAA 1 |
 
 ## 描画プリミティブ API
 | 関数 | 既定値・仕様 |
@@ -77,6 +77,5 @@ classDiagram
 > [!warning]
 > - `Render()` はプリミティブトポロジを `LINELIST` へ変更するが、`restoreRootSignature` 指定時も **RootSignature しか戻さない**。後続で三角形描画を行う場合は `TRIANGLELIST` の再設定が必要。
 > - 頂点バッファ・CBV を常時 Map して毎フレーム直接上書きするため、フレームインフライト導入時はフレームごとのリングバッファ分離が必要（現状は GPU 待機前提）。
-> - PSO の `RTVFormats[0]` は `DXGI_FORMAT_R8G8B8A8_UNORM_SRGB` 指定だが、Scene RT の RTV は `R8G8B8A8_UNORM`（→ [[DirectXCommon関数群]]）で**一致していない**。
 > - α ブレンドが `ONE` / `ZERO`・書き込みマスク ALL のため、Scene RT の α 値を上書きする（[[BlendManager]] の PSO は α を保護している）。
 > - **`Render()` はどこからも呼ばれていない**。[[Framework]] が `Initialize` / `Clear` / `Finalize` を呼ぶだけなので、現状は `DrawLine` 等で登録しても画面に出ない。シーンの `Draw` で `Render()` を呼ぶ必要がある。

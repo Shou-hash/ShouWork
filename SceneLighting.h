@@ -38,5 +38,5 @@ private:
 	// 平行光源
 	Microsoft::WRL::ComPtr<ID3D12Resource> directionalLightResource_;
 	DirectionalLight* directionalLightData_ = nullptr;
-	float uiLightDirection_[3] = { 0.35f, -0.85f, 0.35f };
+	float uiLightDirection_[3] = { -0.252f, -0.755f, -0.605f }; // 奥の上空から手前へ差し込む逆光（単位ベクトル）
 };

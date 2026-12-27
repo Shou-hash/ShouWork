@@ -14,7 +14,7 @@ classDiagram
   class Vector2 { float x,y }
   class Transform { Vector3 scale; Vector3 rotate; Vector3 translate }
   class VertexData { Vector4 position; float u,v; Vector3 normal; int32 boneIndices[4]; float boneWeights[4] }
-  class Material { Vector4 color; int32 enableLighting; float waterTime; float padding[2]; Matrix4x4 uvTransform; float shininess; float padding2[3] }
+  class Material { Vector4 color; int32 enableLighting; float waterTime; float translucency; float padding; Matrix4x4 uvTransform; float shininess; float padding2[3] }
   class CameraForGPU { Vector3 worldPosition; float padding }
   class TransformationMatrix { Matrix4x4 WVP; Matrix4x4 World; Matrix4x4 WorldInverseTranspose }
   class DirectionalLight { Vector4 color; Vector3 direction; float intensity }
@@ -36,7 +36,7 @@ classDiagram
 ## GPU に送る構造体のサイズ（算出値）
 | 構造体 | サイズ / 備考 | HLSL側 |
 |---|---|---|
-| `Material` | 16 + 4 + 4 + 8 + 64 + 4 + 12 = **112B**（`waterTime` + `padding[2]` / `padding2[3]` で 16B 境界） | [[Object3d.hlsli]] の `Material` |
+| `Material` | 16 + 4 + 4 + 4 + 4 + 64 + 4 + 12 = **112B**（`waterTime` + `translucency` + `padding` / `padding2[3]` で 16B 境界。`translucency` は葉が裏からの光を通す度合い） | [[Object3d.hlsli]] の `Material` |
 | `CameraForGPU` | 12 + 4 = **16B** (`worldPosition` / `padding`) | [[Object3d_PS]] (`b2`) |
 | `TransformationMatrix` | 64 × 3 = **192B** (`WVP` / `World` / `WorldInverseTranspose`) | [[Object3d_VS]] (`b0`) |
 | `DirectionalLight` | 16 + 12 + 4 = **32B** | [[Object3d_PS]] (`b1`) |

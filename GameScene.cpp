@@ -3,6 +3,7 @@
 #include "GameSceneSerializer.h"
 #include "SceneModelUtils.h"
 #include "Engine/2d/DebugConsole.h"
+#include "Engine/3d/SceneEnvironment.h"
 #include "Engine/Base/SceneManager.h"
 #include <format>
 
@@ -10,6 +11,8 @@ void GameScene::Finalize() {
 	if (ctx_.sound) {
 		ctx_.sound->SoundUnload(&soundData_);
 	}
+	SceneEnvironment::GetInstance()->SetEnabled(false);
+	PostProcessManager::GetInstance()->GetParams().gamma = 1.0f;
 	extraModels_.Clear();
 	lighting_.Finalize();
 }
@@ -42,6 +45,23 @@ void GameScene::Initialize() {
 	player_.SetOnPlantSeedsCallback([this](const Vector3& pos) {
 		palace_.GrowFoliageIfHidden();
 		DebugConsole::LogInfo(std::format("Player Skill1: Planted seeds at ({:.1f}, {:.1f}, {:.1f})", pos.x, pos.y, pos.z));
+		});
+
+	// 建物との当たり判定
+	player_.SetStageCollision(&palace_.GetCollision());
+	cameraController_.SetStageCollision(&palace_.GetCollision());
+
+	// 水面を歩いたとき・踏み込んだときの波紋と水しぶき
+	auto* environment = SceneEnvironment::GetInstance();
+	environment->SetEnabled(true);
+	environment->ClearWaterEffects();
+	// リニアで計算した明るさをモニター用に変換する（値は見た目に合わせて調整）
+	PostProcessManager::GetInstance()->GetParams().gamma = 2.0f;
+	player_.SetOnWaterContactCallback([environment](const Vector3& pos, const Vector3& velocity, float strength) {
+		environment->AddRipple(pos, strength);
+		if (strength >= 0.3f) {
+			environment->AddSplash(pos, velocity, strength);
+		}
 		});
 
 	DebugConsole::LogInfo("GameScene initialized (ForestCanal_Palace_v2 + Player_v2).");
@@ -89,11 +109,15 @@ void GameScene::Update() {
 		dt,
 		allowPlayerControl ? ctx_.input : nullptr,
 		cameraController_.GetPlayerCamYaw(),
+		cameraController_.GetCameraForward(),
 		palace_.CollectTreeTargets());
 
-	cameraController_.Update(dt, ctx_.input, blockGameKeyboard, player_.GetPosition());
+	cameraController_.Update(dt, ctx_.input, blockGameKeyboard, sceneViewport_.isHovered, player_);
 	lighting_.Update();
 	palace_.Update(dt);
+	if (const DirectionalLight* sun = lighting_.GetDirectionalLightData()) {
+		SceneEnvironment::GetInstance()->Update(dt, *sun);
+	}
 	SceneModelUtils::UpdateModelUV(player_.GetBaseModel());
 	extraModels_.Update(dt, cameraController_.GetViewMatrix(), cameraController_.GetProjectionMatrix());
 }
@@ -105,11 +129,32 @@ void GameScene::Draw() {
 
 	LightManger::GetInstance()->SetCameraPosition(activeCameraPos);
 
+	auto* environment = SceneEnvironment::GetInstance();
+
+	// 1. 光源から見た深度を描いて影を用意する
+	const bool drawEnvironment = environment->IsEnabled();
+	if (drawEnvironment) {
+		environment->BeginShadowPass(viewMatrix, projectionMatrix, activeCameraPos);
+		ModelDraw::PreDraw();
+		palace_.Draw(viewMatrix, projectionMatrix, activeCameraPos);
+		player_.Draw(viewMatrix, projectionMatrix, activeCameraPos);
+		ModelDraw::PostDraw();
+		environment->EndShadowPass();
+		environment->DrawSky();
+	}
+
+	// 2. モデル → 霧と光の筋 → 水しぶき
 	ModelDraw::PreDraw();
 	palace_.Draw(viewMatrix, projectionMatrix, activeCameraPos);
-	player_.Draw(viewMatrix, projectionMatrix, activeCameraPos);
+	if (!cameraController_.IsPlayerHidden()) {
+		player_.Draw(viewMatrix, projectionMatrix, activeCameraPos);
+	}
 	extraModels_.Draw();
 	ModelDraw::PostDraw();
+	if (drawEnvironment) {
+		environment->DrawAtmosphere();
+		environment->DrawSplashes();
+	}
 }
 
 GameSceneEditorUI::EditorContext GameScene::BuildEditorContext() {

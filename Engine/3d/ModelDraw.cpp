@@ -2,6 +2,7 @@
 #include "ModelLoader.h"
 #include "Engine/3d/DebugCamera.h"
 #include "Engine/3d/LightManger.h"
+#include "Engine/3d/SceneEnvironment.h"
 #include "Engine/Base/BlendManager.h"
 #include "Engine/math/Matrix4x4.h"
 #include <cassert>
@@ -83,6 +84,7 @@ CameraForGPU* ModelDraw::sCameraData_ = nullptr;
 Microsoft::WRL::ComPtr<ID3D12Resource> ModelDraw::sDefaultSkinningResource_ = nullptr;
 SkinningBuffer* ModelDraw::sDefaultSkinningData_ = nullptr;
 ID3D12PipelineState* ModelDraw::sLastPso_ = nullptr;
+bool ModelDraw::sShadowPass_ = false;
 UINT64 ModelDraw::sLastTexPtr_ = 0;
 D3D12_GPU_VIRTUAL_ADDRESS ModelDraw::sLastSkinningCbv_ = 0;
 
@@ -181,6 +183,7 @@ void ModelDraw::Draw(
 
 	for (auto& inst : drawList) {
 		if (!inst.visible || inst.vertexCount == 0) { continue; }
+		if (sShadowPass_ && inst.blendMode != kBlendModeNone && !inst.alphaCutout) { continue; } // 水面などの半透明は影を落とさない
 
 		if (inst.wvpData) {
 			if (!inst.useLocalMatrix) {
@@ -225,7 +228,9 @@ void ModelDraw::Draw(
 		}
 
 		// PSO が変わったときだけバインド
-		if (ID3D12PipelineState* pso = blendMgr->GetPipelineState(inst.blendMode, inst.doubleSided, inst.alphaCutout)) {
+		if (ID3D12PipelineState* pso = sShadowPass_
+			? SceneEnvironment::GetInstance()->GetShadowPso(inst.alphaCutout || (inst.materialData && inst.materialData->translucency > 0.0f))
+			: blendMgr->GetPipelineState(inst.blendMode, inst.doubleSided, inst.alphaCutout)) {
 			if (pso != sLastPso_) {
 				sCommandList_->SetPipelineState(pso);
 				sLastPso_ = pso;

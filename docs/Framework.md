@@ -56,8 +56,8 @@ Finalize();
 4. [[TextureManager]] → [[LightManager]] (`LightManger::GetInstance()->Initialize(dxCommon_->GetDevice())`)
 5. [[ImGuiManager]] (`USE_IMGUI` 未定義のビルドでは中身が空)
 6. DXC (`dxcUtils_` / `dxcCompiler_` / `dxcIncludeHandler_`)
-7. `CreateRootSignature()` (**計8スロット** → 下記テーブル / [[RootSignatureとCBV対応表]])
-8. `Engine/Shaders/Object3D.VS.hlsl` (`vs_6_0`) / `Engine/Shaders/Object3D.PS.hlsl` (`ps_6_0`) を `CompileShader` → [[BlendManager]]`::Initialize(..., DXGI_FORMAT_R8G8B8A8_UNORM_SRGB, DXGI_FORMAT_D24_UNORM_S8_UINT)`
+7. `CreateRootSignature()` (**計11スロット** → 下記テーブル / [[RootSignatureとCBV対応表]])
+8. `Engine/Shaders/Object3D.VS.hlsl` (`vs_6_0`) / `Engine/Shaders/Object3D.PS.hlsl` (`ps_6_0`) を `CompileShader` → [[BlendManager]]`::Initialize(..., kSceneColorFormat, DXGI_FORMAT_D24_UNORM_S8_UINT)` → [[SceneEnvironment]]`::Initialize`
 9. `Time::Initialize()`
 10. [[PostProcessManager]]`::Initialize(dxCommon_, srvManager_, dxcUtils_, dxcCompiler_, dxcIncludeHandler_)` → `dxCommon_->SetSceneDisplaySrvHandle(PostProcessManager::GetInstance()->GetOutputSrvHandle())`
 11. [[DebugDraw]]`::Initialize(dxCommon_, dxcUtils_, dxcCompiler_, dxcIncludeHandler_)`
@@ -65,7 +65,7 @@ Finalize();
 13. `sceneContext_` を組み立てる（初期化子リストで基盤 7 項目を入れた後に `input` / `gamePad` / `sound` を代入 → [[SceneManager]]）
 14. `DebugConsole::LogInfo("Framework initialized (Input / GamePad / Sound ready).")`
 
-### CreateRootSignature（計8スロット + StaticSampler）
+### CreateRootSignature（計11スロット + StaticSampler 2個）
 | スロット | 用途 | 種別 | レジスタ / 可視性 |
 |---|---|---|---|
 | `[0]` | Material | CBV | `b0` / Pixel |
@@ -76,8 +76,11 @@ Finalize();
 | `[5]` | PointLight | CBV | `b3` / Pixel |
 | `[6]` | SpotLight | CBV | `b4` / Pixel |
 | `[7]` | SkinningBuffer | CBV | `b1` / Vertex |
+| `[8]` | Environment | CBV | `b5` / 全シェーダー |
+| `[9]` | 影マップ | DescriptorTable (1枠) | `t1` / Pixel |
+| `[10]` | Scene の深度 | DescriptorTable (1枠) | `t2` / Pixel |
 
-StaticSampler は `s0` / Pixel（`MIN_MAG_MIP_LINEAR` / `WRAP` / `COMPARISON_FUNC_NEVER` / `MaxLOD = D3D12_FLOAT32_MAX`）。
+StaticSampler は `s0` / Pixel（`MIN_MAG_MIP_LINEAR` / `WRAP` / `COMPARISON_FUNC_NEVER` / `MaxLOD = D3D12_FLOAT32_MAX`）と、影の比較用の `s1` / Pixel（範囲外は影なし）。
 
 ## Framework::Update
 1. `winApp_->ProcessMessage()` が true なら `endRequest_ = true; return;`（余計な ImGui フレームを回さない）
@@ -86,15 +89,14 @@ StaticSampler は `s0` / Pixel（`MIN_MAG_MIP_LINEAR` / `WRAP` / `COMPARISON_FUN
 4. `imguiManager_->Begin()` → `if (input_) input_->Update()` → `if (gamePad_) gamePad_->Update()` → `SceneManager::GetInstance()->Update()` → `imguiManager_->End()`
 
 ## Framework::Finalize
-`BlendManager::Finalize` → **`if (dxCommon_) dxCommon_->WaitForGPU()`** → `SceneManager::Finalize` → `ModelLoader::Finalize` → `LightManger::Finalize` → `PostProcessManager::Finalize` → `DebugDraw::Finalize` → `sceneFactory_.reset()` → `imguiManager_->Finalize` → `TextureManager::Finalize` → `if (dxCommon_) dxCommon_->Finalize` → `winApp_->Finalize` → `gamePad_.reset()` → `input_.reset()` → `sound_ = nullptr` → `CoUninitialize`
+`BlendManager::Finalize` → **`if (dxCommon_) dxCommon_->WaitForGPU()`** → `SceneManager::Finalize` → `ModelLoader::Finalize` → `LightManger::Finalize` → `SceneEnvironment::Finalize` → `PostProcessManager::Finalize` → `DebugDraw::Finalize` → `sceneFactory_.reset()` → `imguiManager_->Finalize` → `TextureManager::Finalize` → `if (dxCommon_) dxCommon_->Finalize` → `winApp_->Finalize` → `gamePad_.reset()` → `input_.reset()` → `sound_ = nullptr` → `CoUninitialize`
 
-> [!warning] 終了順・未呼び出し・リサイズ伝搬・フォーマット不整合
+> [!warning] 終了順・未呼び出し・リサイズ伝搬
 > - **`BlendManager::Finalize()` が `dxCommon_->WaitForGPU()` より前に呼ばれている**。GPU が PSO を参照中の破棄を避けるなら `WaitForGPU()` を先頭へ移動する方が安全。
 > - `Sound::Finalize()` は [[Sound]] に実装済みだが、ここではコメントのみで未呼び出し（`sound_ = nullptr` のみ）。
 > - `ModelDraw::Finalize()` もどこからも呼ばれないため、[[ModelDraw]] の静的なダミー SkinningBuffer はプロセス終了まで残る。
 > - `rootSignature_` / `dxcUtils_` / `dxcCompiler_` / `dxcIncludeHandler_`（いずれも `ComPtr`）は `Finalize()` で `Reset()` されず、`Framework` のデストラクタで解放される。つまり `dxCommon_->Finalize()` と `CoUninitialize()` より後の解放になる。
 > - `ResizeSwapChain()` はスワップチェーンとメイン用深度バッファのみ再生成しており、オフスクリーン Scene RT / 深度や `PostProcessManager` へのリサイズ伝搬は `Framework::Update()` にも `ResizeSwapChain()` にも含まれない。
-> - **`BlendManager::Initialize` へ `R8G8B8A8_UNORM_SRGB` を渡しているのに対し、[[DirectXCommon関数群|DirectXCommon]] の `sceneRenderTarget_` は `TYPELESS`（クリア値は `UNORM_SRGB`）・RTV/SRV は `R8G8B8A8_UNORM` で生成されている**（コメント上は「RTV=SRGB / SRV=UNORM 両立のため TYPELESS」となっており、RTV 側とのフォーマット不整合がある）。
 
 ## MyGame(アプリ層)
 | 関数 | 内容 |
@@ -104,7 +106,7 @@ StaticSampler は `s0` / Pixel（`MIN_MAG_MIP_LINEAR` / `WRAP` / `COMPARISON_FUN
 
 ### MyGame::Draw（`#ifdef USE_IMGUI`）
 1. **オフスクリーン描画パス(3Dシーン・背景・パーティクル)**
-   - `dxCommon_->PreDrawScene()` → `srvManager_->PreDraw()` → `SetGraphicsRootSignature(rootSignature_.Get())` → `SceneManager::GetInstance()->Draw()` → `dxCommon_->PostDrawScene()`
+   - `dxCommon_->PreDrawScene()` → `srvManager_->PreDraw()` → `SetGraphicsRootSignature(rootSignature_.Get())` → `SceneEnvironment::Bind` → `SceneManager::GetInstance()->Draw()` → `dxCommon_->PostDrawScene()`
 1.5. **ポストプロセスパス(Bloom / ACES / Vignette / 色調補正)**
    - `PostProcessManager::GetInstance()->ExecuteToOffscreen(dxCommon_->GetCommandList(), dxCommon_->GetSceneRawSrvHandle())`
 2. **バックバッファ描画パス(メインウィンドウのImGui)**
@@ -113,7 +115,7 @@ StaticSampler は `s0` / Pixel（`MIN_MAG_MIP_LINEAR` / `WRAP` / `COMPARISON_FUN
    - `imguiManager_->DrawPlatformWindows()`（メイン側のScene描画＆バリア遷移が完了済みなので安全）
 
 ### MyGame::Draw（`#else` Release ビルド・ImGui なし）
-1. オフスクリーン描画（`PreDrawScene` → `srvManager_->PreDraw()` → `SetGraphicsRootSignature` → `SceneManager::Draw()` → `PostDrawScene`）
+1. オフスクリーン描画（`PreDrawScene` → `srvManager_->PreDraw()` → `SetGraphicsRootSignature` → `SceneEnvironment::Bind` → `SceneManager::Draw()` → `PostDrawScene`）
 2. Bloom 準備: `PostProcessManager::GetInstance()->PrepareBloom(cmdList, dxCommon_->GetSceneRawSrvHandle())`
 3. バックバッファへ最終合成: `PreDraw` → `srvManager_->PreDraw()` → `PostProcessManager::GetInstance()->ExecuteToCurrentRenderTarget(cmdList, dxCommon_->GetSceneRawSrvHandle(), dxCommon_->GetBackBufferWidth(), dxCommon_->GetBackBufferHeight())` → `PostDraw`
 

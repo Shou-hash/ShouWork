@@ -87,7 +87,8 @@ struct Material
 	Vector4 color;
 	int32_t enableLighting;
 	float waterTime;      // ★ padding[3] を変更（サイズは同じ）
-	float padding[2];     // ★ 2つに減らす
+	float translucency;   // 葉のように裏からの光を通す度合い (0〜1)
+	float padding;
 	Matrix4x4 uvTransform;
 	float shininess;
 	float padding2[3];
