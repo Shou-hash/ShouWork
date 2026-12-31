@@ -20,6 +20,9 @@ public:
 
 	const StageCollision& GetCollision() const { return collision_; }
 
+	// カメラを遮る物（建物と、育った木の幹・枝）に最初に当たる位置の割合(0〜1)を返す
+	bool RaycastCameraObstacle(const Vector3& from, const Vector3& to, float& outT) const;
+
 	void ToggleFoliage() { foliage_.TriggerToggle(); }
 	void GrowFoliageIfHidden();
 	bool IsFoliageTargetVisible() const { return foliage_.IsTargetVisible(); }
@@ -37,6 +40,8 @@ public:
 
 private:
 	void RebuildCollision();
+	bool AreTreesGrown() const;
+	void InvalidateShadowIfChanged();
 
 	std::shared_ptr<Model> palaceStatic_;
 	std::shared_ptr<Model> treeBark_;
@@ -55,6 +60,8 @@ private:
 	float waterTime_ = 0.0f;
 
 	StageCollision collision_;
+	StageCollision treeCollision_; // 幹と枝（カメラ用）
 	struct Transform collisionTransform_{}; // 当たり判定を作ったときの配置
 	struct Transform previousTransform_{};
+	std::vector<float> shadowState_; // 影の形を決める値。変わったら影を描き直す
 };

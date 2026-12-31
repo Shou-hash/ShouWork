@@ -207,6 +207,28 @@ float4 ComputeRipples(float2 worldXZ)
     return float4(grad, height, saturate(foam));
 }
 
+// 葉を残す割合 (0: 消す 〜 1: 残す)。掴まっている木の周りと、カメラからプレイヤーまでの視界を空ける
+float ComputeLeafVisibility(float3 worldPos)
+{
+    float visibility = 1.0f;
+    if (gEnv.leafClearRadius > 0.05f)
+    {
+        float edge = min(gEnv.leafClearRadius * 0.4f, 1.5f);
+        visibility = saturate((distance(worldPos, gEnv.leafClearCenter) - gEnv.leafClearRadius) / edge + 1.0f);
+    }
+    if (gEnv.leafViewRadius > 0.05f)
+    {
+        float3 toTarget = gEnv.leafViewTarget - gEnv.cameraPosition;
+        float viewLength = length(toTarget);
+        float3 dir = toTarget / max(viewLength, 1e-3f);
+        // プレイヤーの足元や背後の葉まで消えないよう、少し手前で終える
+        float along = clamp(dot(worldPos - gEnv.cameraPosition, dir), 0.0f, max(viewLength - gEnv.leafViewRadius * 0.7f, 0.0f));
+        float dist = distance(worldPos, gEnv.cameraPosition + dir * along);
+        visibility = min(visibility, smoothstep(0.65f, 1.0f, dist / gEnv.leafViewRadius));
+    }
+    return visibility;
+}
+
 PixelShaderOutput main(VertexShaderOutput input, bool isFrontFace : SV_IsFrontFace)
 {
     PixelShaderOutput output;
@@ -218,6 +240,13 @@ PixelShaderOutput main(VertexShaderOutput input, bool isFrontFace : SV_IsFrontFa
     if (textureColor.a <= 0.5f)
     {
         discard;
+    }
+
+    // 視界を塞ぐ葉は、点描のように間引いてなめらかに消す
+    if (gMaterial.translucency > 0.0f && gEnv.enabled > 0.5f)
+    {
+        float threshold = frac(52.9829189f * frac(dot(input.position.xy, float2(0.06711056f, 0.00583715f))));
+        clip(ComputeLeafVisibility(input.worldPosition) - threshold - 0.001f);
     }
 
     if (gMaterial.enableLighting == 0)

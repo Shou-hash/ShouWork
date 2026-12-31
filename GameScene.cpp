@@ -5,6 +5,7 @@
 #include "Engine/2d/DebugConsole.h"
 #include "Engine/3d/SceneEnvironment.h"
 #include "Engine/Base/SceneManager.h"
+#include <cmath>
 #include <format>
 
 void GameScene::Finalize() {
@@ -49,7 +50,7 @@ void GameScene::Initialize() {
 
 	// 建物との当たり判定
 	player_.SetStageCollision(&palace_.GetCollision());
-	cameraController_.SetStageCollision(&palace_.GetCollision());
+	cameraController_.SetStage(&palace_);
 
 	// 水面を歩いたとき・踏み込んだときの波紋と水しぶき
 	auto* environment = SceneEnvironment::GetInstance();
@@ -115,11 +116,26 @@ void GameScene::Update() {
 	cameraController_.Update(dt, ctx_.input, blockGameKeyboard, sceneViewport_.isHovered, player_);
 	lighting_.Update();
 	palace_.Update(dt);
+	UpdateLeafClearing(dt);
 	if (const DirectionalLight* sun = lighting_.GetDirectionalLightData()) {
 		SceneEnvironment::GetInstance()->Update(dt, *sun);
 	}
 	SceneModelUtils::UpdateModelUV(player_.GetBaseModel());
 	extraModels_.Update(dt, cameraController_.GetViewMatrix(), cameraController_.GetProjectionMatrix());
+}
+
+void GameScene::UpdateLeafClearing(float dt) {
+	// 木に掴まる・突進する間は周りの葉をなめらかに消し、着地したら戻す
+	constexpr float kClearRadius = 6.0f;
+	const bool isOnTree = player_.IsUsingTreeSkill();
+	const float target = isOnTree ? kClearRadius : 0.0f;
+	leafClearRadius_ = std::lerp(leafClearRadius_, target, 1.0f - std::exp((isOnTree ? -6.0f : -3.0f) * dt));
+
+	// 追従カメラのときは、カメラとプレイヤーの間に入った葉も消す
+	const bool isFollowing = cameraController_.IsPlayerControlMode();
+	SceneEnvironment::GetInstance()->SetLeafClearing(
+		player_.GetFacePosition(), leafClearRadius_,
+		cameraController_.GetFocusPosition(), isFollowing ? 0.9f : 0.0f);
 }
 
 void GameScene::Draw() {
@@ -132,11 +148,18 @@ void GameScene::Draw() {
 	auto* environment = SceneEnvironment::GetInstance();
 
 	// 1. 光源から見た深度を描いて影を用意する
+	//    動かない宮殿と植物の影は、変化したときだけ描き直す
 	const bool drawEnvironment = environment->IsEnabled();
 	if (drawEnvironment) {
-		environment->BeginShadowPass(viewMatrix, projectionMatrix, activeCameraPos);
+		environment->SetCamera(viewMatrix, projectionMatrix, activeCameraPos);
+		if (environment->BeginStaticShadowPass()) {
+			ModelDraw::PreDraw();
+			palace_.Draw(viewMatrix, projectionMatrix, activeCameraPos);
+			ModelDraw::PostDraw();
+			environment->EndStaticShadowPass();
+		}
+		environment->BeginShadowPass();
 		ModelDraw::PreDraw();
-		palace_.Draw(viewMatrix, projectionMatrix, activeCameraPos);
 		player_.Draw(viewMatrix, projectionMatrix, activeCameraPos);
 		ModelDraw::PostDraw();
 		environment->EndShadowPass();

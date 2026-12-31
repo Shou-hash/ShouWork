@@ -29,6 +29,7 @@ public:
 private:
 	GameSceneEditorUI::EditorContext BuildEditorContext();
 	void HandleSceneShortcuts(bool blockGameKeyboard);
+	void UpdateLeafClearing(float dt);
 
 	SceneLighting lighting_;
 	GameCameraController cameraController_;
@@ -36,6 +37,8 @@ private:
 	Player player_;
 	ExtraModelManager extraModels_;
 	GameSceneEditorUI editorUI_;
+
+	float leafClearRadius_ = 0.0f; // 木の周りの葉を消している半径
 
 	Sound::SoundData soundData_{};
 };

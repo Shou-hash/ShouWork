@@ -18,6 +18,7 @@ classDiagram
     +Draw(viewMatrix, projectionMatrix, cameraPosition)
     +CollectTreeTargets() vector~Vector3~
     +GetCollision() StageCollision
+    +RaycastCameraObstacle(from, to, outT) bool
     +ToggleFoliage()
     +GrowFoliageIfHidden()
     +IsFoliageTargetVisible() bool
@@ -32,7 +33,9 @@ classDiagram
     -transform_ : Transform
     -foliage_ : FoliageGrowController
     -waterTime_ : float
-    -collision_ : StageCollision
+    -collision_ / treeCollision_ : StageCollision
+    -AreTreesGrown() bool
+    -InvalidateShadowIfChanged()
     -RebuildCollision()
   }
   PalaceStage *-- FoliageGrowController
@@ -51,9 +54,11 @@ classDiagram
 | `folHanging_` | `..._FOL_Hanging.obj` | `LoadClusteredModel` / `Top` / `Hanging` | `None, true, true` |
 
 ## 主な処理
-- **`Update(dt)`**: `waterTime_` を加算して `enableLighting == 5` のマテリアルへ書き込み → `foliage_.Update(dt)` → `SceneModelUtils::UpdateModelUV(palaceStatic_)`。
+- **`Update(dt)`**: `waterTime_` を加算して `enableLighting == 5` のマテリアルへ書き込み → `foliage_.Update(dt)` → `SceneModelUtils::UpdateModelUV(palaceStatic_)` → `InvalidateShadowIfChanged()`。
 - **`CollectTreeTargets()`**: `treeBark_->foliagePivots` を `transform_` のワールド行列で変換し、プレイヤーのスキル／演出等へ渡す木ターゲット座標配列を生成。**植物が非表示、または成長度 0.6 未満の間は空を返す**（スキル2が使えない条件になる）。
-- **`RebuildCollision()`**: 宮殿本体から [[StageCollision]] を作り、[[SceneEnvironment]] へ影の範囲と水面の高さを渡す。Transform を動かし終わったときにも呼ぶ。
+- **`RebuildCollision()`**: 宮殿本体（`collision_`）と幹・枝（`treeCollision_`）から [[StageCollision]] を作り、[[SceneEnvironment]] へ影の範囲と水面の高さを渡す。Transform を動かし終わったときにも呼ぶ。
+- **`RaycastCameraObstacle()`**: 追従カメラを遮る物を調べる。木は植物が育っている間（成長度 0.6 以上）だけ対象になる → [[GameCameraController]]
+- **`InvalidateShadowIfChanged()`**: 配置・成長度・静的メッシュの表示設定が変わったときだけ、影の描き直しを [[SceneEnvironment]] へ頼む。
 - **葉の透過**: `folBushes_` / `folCanopy_` / `folHanging_` は `Material::translucency = 0.7`、`folLeafCore_` は `0.25`。逆光で葉が透けて見え、木漏れ日の穴も空く。
 - **`GrowFoliageIfHidden()`**: 植物が非表示状態なら成長アニメーションを発火（[[Player]] の Skill1 コールバックから呼ばれる）。
 

@@ -1,5 +1,6 @@
 #define NOMINMAX
 #include "GameCameraController.h"
+#include "PalaceStage.h"
 #include "Engine/2d/DebugConsole.h"
 #include "Engine/2d/ImGuiManager.h"
 #include <algorithm>
@@ -11,6 +12,8 @@ namespace {
 		const float x = std::clamp(t, 0.0f, 1.0f);
 		return x * x * (3.0f - 2.0f * x);
 	}
+
+	constexpr float kCameraRadius = 0.25f; // カメラと建物・木の間に空ける距離
 
 	Vector3 Lerp3(const Vector3& a, const Vector3& b, float t) {
 		return { std::lerp(a.x, b.x, t), std::lerp(a.y, b.y, t), std::lerp(a.z, b.z, t) };
@@ -153,34 +156,45 @@ void GameCameraController::UpdatePlayerFollowCamera(
 	}
 
 	// 注視点から視線の逆方向へ distance だけ離した位置に置く
+	Vector3 target = {
+		playerPos.x + currentPose_.targetOffset.x,
+		playerPos.y + currentPose_.targetOffset.y,
+		playerPos.z + currentPose_.targetOffset.z
+	};
+	if (stage_) {
+		// 注視点は頭より少し上にあるため、低い天井の下では天井の手前まで下げる
+		const Vector3 body = { playerPos.x, playerPos.y + 0.6f, playerPos.z };
+		float t = 0.0f;
+		if (stage_->GetCollision().Raycast(body, target, t)) {
+			target = Lerp3(body, target, t * 0.7f);
+		}
+	}
+	const Vector3 previousFocus = focusPosition_;
+	focusPosition_ = target;
 	const float cosP = std::cos(currentPose_.pitch);
 	const Vector3 forward = {
 		std::sin(currentPose_.yaw) * cosP,
 		-std::sin(currentPose_.pitch),
 		std::cos(currentPose_.yaw) * cosP
 	};
-	const Vector3 target = {
-		playerPos.x + currentPose_.targetOffset.x,
-		playerPos.y + currentPose_.targetOffset.y,
-		playerPos.z + currentPose_.targetOffset.z
-	};
-	float allowed = currentPose_.distance;
-	if (stage_ && currentPose_.distance > 0.01f) {
-		constexpr float kWallMargin = 0.25f;
-		const float reach = currentPose_.distance + kWallMargin;
-		const Vector3 end = { target.x - forward.x * reach, target.y - forward.y * reach, target.z - forward.z * reach };
+	const float allowed = ComputeFreeDistance(target, currentPose_.yaw, currentPose_.pitch, currentPose_.distance);
+	const bool isBlendingView = (blendElapsed_ < blendDuration_);
+	float wanted = allowed;
+	if (!isBlendingView && dt > 1e-4f) {
+		// 少し先の位置と向きでも調べ、柱や木の陰に入る前から寄り始める
+		constexpr float kLookAheadTime = 0.2f;
+		const float ahead = kLookAheadTime / dt;
+		const Vector3 nextTarget = Lerp3(previousFocus, target, 1.0f + ahead);
+		const float nextYaw = currentPose_.yaw + (currentPose_.yaw - previousYaw_) * ahead;
 		float t = 0.0f;
-		if (stage_->Raycast(target, end, t)) {
-			allowed = std::max(reach * t - kWallMargin, 0.0f);
+		if (stage_ && !stage_->RaycastCameraObstacle(target, nextTarget, t)) {
+			wanted = std::min(allowed, ComputeFreeDistance(nextTarget, nextYaw, currentPose_.pitch, currentPose_.distance));
 		}
 	}
-	// 壁に近づくときは即座に縮め、離れるときはゆっくり戻す
-	if (allowed <= actualDistance_ || blendElapsed_ < blendDuration_) {
-		actualDistance_ = allowed;
-	}
-	else {
-		actualDistance_ = std::lerp(actualDistance_, allowed, 1.0f - std::exp(-5.0f * dt));
-	}
+	previousYaw_ = currentPose_.yaw;
+	// 当たる距離までは突き抜けないよう即座に縮め、離れるときはゆっくり戻す
+	const float speed = (wanted < actualDistance_) ? 10.0f : (isBlendingView ? 14.0f : 5.0f);
+	actualDistance_ = std::min(allowed, std::lerp(actualDistance_, wanted, 1.0f - std::exp(-speed * dt)));
 	camera_.SetTranslate({
 		target.x - forward.x * actualDistance_,
 		target.y - forward.y * actualDistance_,
@@ -189,6 +203,48 @@ void GameCameraController::UpdatePlayerFollowCamera(
 	camera_.SetRotate({ currentPose_.pitch, currentPose_.yaw, 0.0f });
 	camera_.SetFovY(currentPose_.fovY);
 	camera_.Update();
+}
+
+float GameCameraController::ComputeFreeDistance(const Vector3& target, float yaw, float pitch, float distance) const {
+	if (!stage_ || distance < 0.01f) { return distance; }
+	const float sinY = std::sin(yaw), cosY = std::cos(yaw);
+	const float sinP = std::sin(pitch), cosP = std::cos(pitch);
+	const Vector3 forward = { sinY * cosP, -sinP, cosY * cosP };
+	const Vector3 right = { cosY, 0.0f, -sinY };
+	const Vector3 up = { sinY * sinP, cosP, cosY * sinP };
+
+	// 中央と上下左右の5本で調べ、画面の端が壁や幹に埋まるのを防ぐ
+	const float reach = distance + kCameraRadius;
+	const float offsets[5][2] = { { 0.0f, 0.0f }, { 1.0f, 0.0f }, { -1.0f, 0.0f }, { 0.0f, 1.0f }, { 0.0f, -1.0f } };
+	float nearest = 1.0f;
+	for (const auto& offset : offsets) {
+		const float r = offset[0] * kCameraRadius, u = offset[1] * kCameraRadius;
+		const Vector3 end = {
+			target.x - forward.x * reach + right.x * r + up.x * u,
+			target.y - forward.y * reach + right.y * r + up.y * u,
+			target.z - forward.z * reach + right.z * r + up.z * u
+		};
+		float t = 0.0f;
+		if (stage_->RaycastCameraObstacle(target, end, t)) { nearest = std::min(nearest, t); }
+	}
+	return (nearest < 1.0f) ? std::max(reach * nearest - kCameraRadius, 0.0f) : distance;
+}
+
+float GameCameraController::ChooseDashSide(const Player& player) const {
+	// 突進の道筋の数か所で左右の空きを比べ、壁や木に塞がれにくい側から映す
+	const float yaw = player.GetFacingYaw();
+	const Vector3 face = player.GetFacePosition();
+	float openness[2] = { 0.0f, 0.0f };
+	for (const float ahead : { 0.0f, 4.0f, 8.0f }) {
+		const Vector3 point = { face.x + std::sin(yaw) * ahead, face.y, face.z + std::cos(yaw) * ahead };
+		float t = 0.0f;
+		if (stage_ && ahead > 0.0f && stage_->GetCollision().Raycast(face, point, t)) { break; } // この先は壁
+		for (int i = 0; i < 2; ++i) {
+			const float side = (i == 0) ? 1.0f : -1.0f;
+			openness[i] += ComputeFreeDistance(point, yaw - side * std::numbers::pi_v<float> * 0.5f, dashCamPitch_, dashCamDistance_);
+		}
+	}
+	return (openness[1] > openness[0] + 0.1f) ? -1.0f : 1.0f;
 }
 
 void GameCameraController::HandleViewInput(float dt, Input* input, bool allowMouse) {
@@ -250,6 +306,7 @@ void GameCameraController::BeginView(PlayerViewHint nextView, const Player& play
 	}
 	else if (nextView == PlayerViewHint::DashSide) {
 		dashYaw_ = player.GetFacingYaw();
+		dashSide_ = ChooseDashSide(player);
 		playerCamYaw_ = dashYaw_; // 着地後はそのまま背後からの三人称へ戻れる
 		duration = 0.45f;
 	}
@@ -270,7 +327,7 @@ GameCameraController::OrbitPose GameCameraController::MakeDesiredPose() const {
 		return { smoothedFaceOffset_, playerCamYaw_, firstPersonPitch_, 0.0f, firstPersonFovY_ };
 	case PlayerViewHint::DashSide:
 		// 進行方向の真横から顔を中心に寄る
-		return { smoothedFaceOffset_, dashYaw_ - std::numbers::pi_v<float> * 0.5f, dashCamPitch_, dashCamDistance_, baseFovY_ };
+		return { smoothedFaceOffset_, dashYaw_ - dashSide_ * std::numbers::pi_v<float> * 0.5f, dashCamPitch_, dashCamDistance_, baseFovY_ };
 	case PlayerViewHint::ThirdPerson:
 	default:
 		return { playerCamTargetOffset_, playerCamYaw_, playerCamPitch_, playerCamDistance_, baseFovY_ };

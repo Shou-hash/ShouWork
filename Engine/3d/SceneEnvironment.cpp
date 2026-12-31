@@ -54,7 +54,7 @@ void SceneEnvironment::Initialize(
 	data_->shadowNormalBias = 0.06f;
 	ClearWaterEffects();
 
-	CreateShadowMap();
+	CreateShadowMaps();
 	CreatePipelines(dxcUtils, dxcCompiler, dxcIncludeHandler);
 }
 
@@ -69,6 +69,7 @@ void SceneEnvironment::Finalize() {
 	atmospherePso_.Reset();
 	splashPso_.Reset();
 	shadowMap_.Reset();
+	staticShadowMap_.Reset();
 	shadowDsvHeap_.Reset();
 	constantResource_.Reset();
 	data_ = nullptr;
@@ -77,7 +78,7 @@ void SceneEnvironment::Finalize() {
 	rootSignature_ = nullptr;
 }
 
-void SceneEnvironment::CreateShadowMap() {
+void SceneEnvironment::CreateShadowMaps() {
 	ID3D12Device* device = dxCommon_->GetDevice();
 
 	D3D12_RESOURCE_DESC desc{};
@@ -99,17 +100,23 @@ void SceneEnvironment::CreateShadowMap() {
 		&heapProps, D3D12_HEAP_FLAG_NONE, &desc,
 		D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, &clear, IID_PPV_ARGS(&shadowMap_));
 	assert(SUCCEEDED(hr));
+	hr = device->CreateCommittedResource(
+		&heapProps, D3D12_HEAP_FLAG_NONE, &desc,
+		D3D12_RESOURCE_STATE_COPY_SOURCE, &clear, IID_PPV_ARGS(&staticShadowMap_));
+	assert(SUCCEEDED(hr));
+	isStaticShadowDirty_ = true;
 
 	D3D12_DESCRIPTOR_HEAP_DESC heapDesc{};
 	heapDesc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_DSV;
-	heapDesc.NumDescriptors = 1;
+	heapDesc.NumDescriptors = 2;
 	hr = device->CreateDescriptorHeap(&heapDesc, IID_PPV_ARGS(&shadowDsvHeap_));
 	assert(SUCCEEDED(hr));
 
 	D3D12_DEPTH_STENCIL_VIEW_DESC dsvDesc{};
 	dsvDesc.Format = DXGI_FORMAT_D32_FLOAT;
 	dsvDesc.ViewDimension = D3D12_DSV_DIMENSION_TEXTURE2D;
-	device->CreateDepthStencilView(shadowMap_.Get(), &dsvDesc, shadowDsvHeap_->GetCPUDescriptorHandleForHeapStart());
+	device->CreateDepthStencilView(shadowMap_.Get(), &dsvDesc, GetShadowDsv(0));
+	device->CreateDepthStencilView(staticShadowMap_.Get(), &dsvDesc, GetShadowDsv(1));
 
 	shadowSrvIndex_ = srvManager_->Allocate();
 	srvManager_->CreateSRVforTexture2D(shadowSrvIndex_, shadowMap_.Get(), DXGI_FORMAT_R32_FLOAT, 1);
@@ -222,6 +229,7 @@ void SceneEnvironment::CreatePipelines(IDxcUtils* dxcUtils, IDxcCompiler3* dxcCo
 
 void SceneEnvironment::SetEnabled(bool enabled) {
 	if (data_) { data_->enabled = enabled ? 1.0f : 0.0f; }
+	isStaticShadowDirty_ = true;
 }
 
 void SceneEnvironment::SetShadowBounds(const Vector3& center, float radius) {
@@ -231,6 +239,14 @@ void SceneEnvironment::SetShadowBounds(const Vector3& center, float radius) {
 
 void SceneEnvironment::SetWaterLevel(float y) {
 	if (data_) { data_->waterY = y; }
+}
+
+void SceneEnvironment::SetLeafClearing(const Vector3& center, float radius, const Vector3& viewTarget, float viewRadius) {
+	if (!data_) { return; }
+	data_->leafClearCenter = center;
+	data_->leafClearRadius = radius;
+	data_->leafViewTarget = viewTarget;
+	data_->leafViewRadius = viewRadius;
 }
 
 void SceneEnvironment::UpdateLightMatrix() {
@@ -279,19 +295,56 @@ void SceneEnvironment::Bind(ID3D12GraphicsCommandList* commandList) {
 	commandList->SetGraphicsRootDescriptorTable(10, dxCommon_->GetSceneDepthSrvHandle());
 }
 
-void SceneEnvironment::BeginShadowPass(const Matrix4x4& view, const Matrix4x4& projection, const Vector3& cameraPosition) {
+void SceneEnvironment::SetCamera(const Matrix4x4& view, const Matrix4x4& projection, const Vector3& cameraPosition) {
+	if (!data_) { return; }
 	data_->viewProj = Multiply(view, projection);
 	data_->invViewProj = Inverse(data_->viewProj);
 	data_->cameraPosition = cameraPosition;
+}
 
-	ID3D12GraphicsCommandList* commandList = dxCommon_->GetCommandList();
+bool SceneEnvironment::BeginStaticShadowPass() {
+	if (!isStaticShadowDirty_ && std::memcmp(&staticShadowViewProj_, &data_->lightViewProj, sizeof(Matrix4x4)) == 0) {
+		return false;
+	}
+	isStaticShadowDirty_ = false;
+	staticShadowViewProj_ = data_->lightViewProj;
+
 	const auto toDepth = CD3DX12_RESOURCE_BARRIER::Transition(
-		shadowMap_.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_DEPTH_WRITE);
-	commandList->ResourceBarrier(1, &toDepth);
+		staticShadowMap_.Get(), D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_DEPTH_WRITE);
+	dxCommon_->GetCommandList()->ResourceBarrier(1, &toDepth);
+	BeginShadowTarget(1);
+	dxCommon_->GetCommandList()->ClearDepthStencilView(GetShadowDsv(1), D3D12_CLEAR_FLAG_DEPTH, 1.0f, 0, 0, nullptr);
+	return true;
+}
 
-	const D3D12_CPU_DESCRIPTOR_HANDLE dsv = shadowDsvHeap_->GetCPUDescriptorHandleForHeapStart();
+void SceneEnvironment::EndStaticShadowPass() {
+	ModelDraw::SetShadowPass(false);
+	const auto toCopy = CD3DX12_RESOURCE_BARRIER::Transition(
+		staticShadowMap_.Get(), D3D12_RESOURCE_STATE_DEPTH_WRITE, D3D12_RESOURCE_STATE_COPY_SOURCE);
+	dxCommon_->GetCommandList()->ResourceBarrier(1, &toCopy);
+}
+
+void SceneEnvironment::BeginShadowPass() {
+	ID3D12GraphicsCommandList* commandList = dxCommon_->GetCommandList();
+	const auto toCopy = CD3DX12_RESOURCE_BARRIER::Transition(
+		shadowMap_.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COPY_DEST);
+	commandList->ResourceBarrier(1, &toCopy);
+	commandList->CopyResource(shadowMap_.Get(), staticShadowMap_.Get());
+	const auto toDepth = CD3DX12_RESOURCE_BARRIER::Transition(
+		shadowMap_.Get(), D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_DEPTH_WRITE);
+	commandList->ResourceBarrier(1, &toDepth);
+	BeginShadowTarget(0);
+}
+
+D3D12_CPU_DESCRIPTOR_HANDLE SceneEnvironment::GetShadowDsv(uint32_t index) const {
+	const UINT dsvSize = dxCommon_->GetDevice()->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_DSV);
+	return GetCPUDescriptorHandle(shadowDsvHeap_.Get(), dsvSize, index);
+}
+
+void SceneEnvironment::BeginShadowTarget(uint32_t dsvIndex) {
+	ID3D12GraphicsCommandList* commandList = dxCommon_->GetCommandList();
+	const D3D12_CPU_DESCRIPTOR_HANDLE dsv = GetShadowDsv(dsvIndex);
 	commandList->OMSetRenderTargets(0, nullptr, FALSE, &dsv);
-	commandList->ClearDepthStencilView(dsv, D3D12_CLEAR_FLAG_DEPTH, 1.0f, 0, 0, nullptr);
 	const D3D12_VIEWPORT viewport{ 0.0f, 0.0f, static_cast<float>(kShadowMapSize), static_cast<float>(kShadowMapSize), 0.0f, 1.0f };
 	const D3D12_RECT scissor{ 0, 0, static_cast<LONG>(kShadowMapSize), static_cast<LONG>(kShadowMapSize) };
 	commandList->RSSetViewports(1, &viewport);

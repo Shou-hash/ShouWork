@@ -27,7 +27,7 @@ aliases:
 | [[SrvManager]] | SRVヒープの一括管理(最大2048枠・空きインデックス再利用キュー。テクスチャ・Particle・ImGui・SceneオフスクリーンRT・PostProcess・白テクスチャ) ✏️ |
 | [[PostProcessManager]] | ポストプロセス管理(Singleton)。4パス構成(Bloom抽出/H-Blur/V-Blur/合成)・ACESトーンマッピング・ビネット・色収差・ラジアルブラー・カラーグレーディング・プリセット4種(Default/Cyberpunk/Cinematic/Retro)・ImGui制御 |
 | [[DebugDraw]] | デバッグライン描画(Singleton)。最大16384本の`Line`/`Grid`/`Axis`/`Box`/`AABB`/`Sphere`/`Ray`を蓄積し`Render`で一括描画(独自RS・`DebugLine`シェーダー・復帰RS指定可)(※現在は `Render` 未呼び出し) |
-| [[SceneEnvironment]] | シーンの光と空気(Singleton)。影・空と森の背景・霧と光の筋・水面の波紋・水しぶき 🆕 |
+| [[SceneEnvironment]] | シーンの光と空気(Singleton)。影・空と森の背景・霧と光の筋・水面の波紋・水しぶき・視界を塞ぐ葉の消去 🆕 |
 
 ### アプリ層（GameScene と責務分離クラス群）
 | ノート                      | 役割                                                                                              |
@@ -36,9 +36,9 @@ aliases:
 | [[GameScene]]            | メインゲームシーン(`BaseScene` 継承)。各管理クラスの連携・ショートカット入力・ライフサイクル管理へ集約 ✏️                                   |
 | [[PalaceStage]]          | `ForestCanal_Palace_v2` 静的本体・植物5モデル・水面時間(`M_Water`自動検出)・[[FoliageGrowController]]管理・木ターゲット座標収集・当たり判定の所有 🆕 |
 | [[FoliageGrowController]] | 植物5モデルの成長・格納アニメーション(`useSkinning == 2` の頂点シェーダー方式・役割別の生え方・進行度と描画状態の管理) 🆕 |
-| [[StageCollision]] | 宮殿の三角形から作る当たり判定。床の高さ・壁滑り・移動範囲の制限・レイ判定 🆕 |
+| [[StageCollision]] | 宮殿と木の三角形から作る当たり判定。床の高さ・壁滑り・移動範囲の制限・レイ判定 🆕 |
 | [[Player]] | プレイヤーの移動・ジャンプ・Skill1(種まき)/Skill2(つる移動)・木掴まり・建物との当たり判定・水面の接触通知・8種GLBアニメのクロスフェード 🆕 |
-| [[GameCameraController]] | `Camera`/`DebugCamera`の3モード切替(`Locked`/`Debug`/`PlayerFollow`)・オービット追従・宮殿フォーカス・カメラImGui 🆕      |
+| [[GameCameraController]] | `Camera`/`DebugCamera`の3モード切替(`Locked`/`Debug`/`PlayerFollow`)・オービット追従・建物と木の手前で止まる距離の自動調整・宮殿フォーカス・カメラImGui 🆕      |
 | [[SceneLighting]]        | 平行光源(`DirectionalLight`)とデフォルト用1×1白テクスチャ(SRV確保・解放含む)の管理 🆕                                      |
 | [[ExtraModelManager]]    | ContentBrowserからD&D追加された任意モデル(`.obj`/`.gltf`/`.glb`)の追加・削除・アニメ/UV/WVP更新・描画・Inspector 🆕         |
 | [[GameSceneEditorUI]]    | Unity風ドッキングパネル(`Toolbar`/`Hierarchy`/`Inspector`/`ContentBrowser`/`Console`)描画と選択対象管理 🆕        |

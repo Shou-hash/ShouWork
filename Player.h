@@ -82,6 +82,10 @@ public:
 	PlayerViewHint GetViewHint() const;
 	Vector3 GetFacePosition() const;    // 顔の中心（ワールド座標）
 	float GetTreeOutwardYaw() const;    // 掴まっている木から離れる向き
+	// Skill2 の発動から木に掴まり、突進して着地するまで true
+	bool IsUsingTreeSkill() const {
+		return state_ == PlayerAnimState::Skill2_VineGrapple || state_ == PlayerAnimState::TreeClingIdle;
+	}
 
 	// Skill2（枝伸ばし）＆ TreeCling（木掴まり）の調整用パラメータ
 	void SetVineBoneName(const std::string& boneName);

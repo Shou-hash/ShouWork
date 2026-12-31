@@ -5,7 +5,7 @@ file: GameCameraController.h / GameCameraController.cpp
 
 # GameCameraController
 
-← [[00_Index]] | 関連: [[GameScene]] [[Player]] [[Camera]] [[DebugCamera]] [[GameSceneSerializer]] [[カメラと座標変換]] [[StageCollision]]
+← [[00_Index]] | 関連: [[GameScene]] [[Player]] [[Camera]] [[DebugCamera]] [[GameSceneSerializer]] [[カメラと座標変換]] [[PalaceStage]] [[StageCollision]]
 
 [[GameScene]] のカメラ制御を担当するクラス（アプリ層）。[[Camera]] と [[DebugCamera]] を内包し、**`Tab` キーで 3 つのカメラモードを循環切替**する。
 
@@ -35,11 +35,14 @@ classDiagram
     +GetProjectionMatrix() Matrix4x4
     +GetActiveCameraPosition() Vector3
     +SetFarClip(farClip)
-    +SetStageCollision(stage)
+    +SetStage(stage)
+    +GetFocusPosition() Vector3
     -UpdatePlayerFollowCamera(dt, input, blockInput, allowMouse, player)
     -HandleViewInput(dt, input, allowMouse)
     -BeginView(nextView, player)
     -MakeDesiredPose() OrbitPose
+    -ComputeFreeDistance(target, yaw, pitch, distance) float
+    -ChooseDashSide(player) float
     -currentView_ : PlayerViewHint
     -currentPose_ / blendFromPose_ : OrbitPose
     -camera_ : Camera
@@ -70,12 +73,17 @@ classDiagram
 |---|---|---|---|---|
 | 三人称 | `playerCamTargetOffset_` | 3〜30 / 0.45 | 回転・ズーム | 0.8 秒 |
 | 木の一人称 | 顔 | 0 / 0.85 | 回転のみ（pitch ±1.35） | 1.0 秒 |
-| 突進の横視点 | 顔 | 2.6 / 0.45 | なし（進行方向の真横に固定） | 0.45 秒 |
+| 突進の横視点 | 顔 | 2.6 / 0.45 | なし（進行方向の真横。左右は空いている側を自動で選ぶ） | 0.45 秒 |
 
 - **急に切り替わらない仕組み**: 切り替えの瞬間に**表示中の視点**を保存し、そこから SmoothStep で補間する。補間の途中で次の視点に変わっても飛ばない。位置はプレイヤーからの相対値で補間するため、突進中も画面から外れない。
 - 一人称に入るときは、先に頭へ寄ってから木の外側へ振り向く。
 - 突進後の三人称は、突進方向を背後から見る向きで始まる。
-- **壁の手前で止まる**: 注視点からカメラへ [[StageCollision]] のレイを飛ばし、建物に当たればその手前（余白 0.25）まで寄せる。縮むときは即座に、離れるときはゆっくり戻す。植物では止まらない。
+- **建物・木を突き抜けない**: 注視点からカメラへ中央・上下左右の5本のレイを飛ばし（`ComputeFreeDistance`）、[[PalaceStage]] の `RaycastCameraObstacle` が建物か幹・枝に当たれば、その手前（余白 0.25）まで寄せる。
+  - 当たる距離までは即座に縮め、障害物が無くなればゆっくり元の距離へ戻す。
+  - 0.2秒先の位置と向きでも調べ、柱や木の陰に入る前からなめらかに寄り始める。
+  - 注視点が天井より上に出る場合は、天井の手前まで下げる。
+  - 葉では止まらない。小刻みに距離が変わるのを避けるため、代わりに視界を塞ぐ葉を消す → [[SceneEnvironment]]
+- **突進の横視点の左右**: `ChooseDashSide` が突進の道筋の3か所（0・4・8m先）で左右の空きを比べて決める。
 - 実際の距離（`actualDistance_`）が 0.9 未満の間は `IsPlayerHidden()` が `true` になり、[[GameScene]] がプレイヤーを描かない（頭の内側が映るのを防ぐ）。
 - `Tab` で `PlayerFollow` に入った瞬間だけは補間しない。
 

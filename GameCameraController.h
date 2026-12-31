@@ -2,7 +2,8 @@
 #include "Engine/Base/Common.h"
 #include "Engine/3d/Camera.h"
 #include "Player.h"
-#include "StageCollision.h"
+
+class PalaceStage;
 
 enum class GameCameraMode {
 	Locked,       // 0: カメラ動けない状態（初期）
@@ -38,8 +39,10 @@ public:
 
 	void SetFarClip(float farClip);
 
-	// 三人称カメラが壁の向こうへ出ないよう、建物の手前で止める
-	void SetStageCollision(const StageCollision* stage) { stage_ = stage; }
+	// カメラが建物や木を突き抜けないよう、当たる手前まで距離を自動で縮める
+	void SetStage(const PalaceStage* stage) { stage_ = stage; }
+	// 追従カメラが見ている位置（プレイヤーの顔のあたり）
+	Vector3 GetFocusPosition() const { return focusPosition_; }
 
 private:
 	// 注視点（プレイヤーからの相対位置）を中心とした軌道で視点を表す。一人称は distance = 0
@@ -55,6 +58,9 @@ private:
 	void HandleViewInput(float dt, Input* input, bool allowMouse);
 	void BeginView(PlayerViewHint nextView, const Player& player);
 	OrbitPose MakeDesiredPose() const;
+	// 注視点から後ろへ、カメラを置ける距離を返す
+	float ComputeFreeDistance(const Vector3& target, float yaw, float pitch, float distance) const;
+	float ChooseDashSide(const Player& player) const;
 
 	Camera camera_;
 	DebugCamera debugCamera_;
@@ -77,14 +83,17 @@ private:
 	float blendDuration_ = 0.0f;      // 0 なら補間なし
 	Vector3 smoothedFaceOffset_ = { 0.0f, 0.0f, 0.0f };
 	float dashYaw_ = 0.0f;
+	float dashSide_ = 1.0f;           // 1: 進行方向の右から / -1: 左から映す
 	float baseFovY_ = 0.45f;
 	float firstPersonPitch_ = 0.0f;
 	float firstPersonFovY_ = 0.85f;
 	float dashCamDistance_ = 2.6f;
 	float dashCamPitch_ = 0.06f;
 
-	const StageCollision* stage_ = nullptr;
-	float actualDistance_ = 0.0f; // 壁で縮めた後の、注視点からの実際の距離
+	const PalaceStage* stage_ = nullptr;
+	float actualDistance_ = 0.0f; // 建物や木で縮めた後の、注視点からの実際の距離
+	Vector3 focusPosition_ = { 0.0f, 0.0f, 0.0f };
+	float previousYaw_ = 0.0f;
 
 	Matrix4x4 viewMatrix_{};
 	Matrix4x4 projectionMatrix_{};

@@ -3,7 +3,7 @@
 #include <cstdint>
 #include <vector>
 
-class Model;
+struct RenderMeshInstance;
 
 // 真下の床の情報
 struct StageFloor {
@@ -12,11 +12,11 @@ struct StageFloor {
 	bool isWater = false;
 };
 
-// 建物モデルの三角形を XZ 格子に分けて持ち、床の高さ・壁の押し戻し・レイ判定を行う
+// 建物や木のモデルの三角形を XZ 格子に分けて持ち、床の高さ・壁の押し戻し・レイ判定を行う
 class StageCollision {
 public:
 	// M_Water は歩ける水面として、それ以外は壁・床として登録する
-	void Build(const Model& model, const Matrix4x4& world);
+	void Build(const std::vector<RenderMeshInstance>& instances, const Matrix4x4& world);
 	bool IsReady() const { return !triangles_.empty(); }
 
 	// (x, z) の真下で fromY 以下にある一番高い床（水面を含む）

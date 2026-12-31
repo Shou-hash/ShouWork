@@ -7,7 +7,7 @@ file: Engine/3d/SceneEnvironment.h / Engine/3d/SceneEnvironment.cpp / Engine/sha
 
 ← [[00_Index]] | 関連: [[GameScene]] [[PalaceStage]] [[Player]] [[SceneLighting]] [[ModelDraw]] [[Object3d_PS]] [[RootSignatureとCBV対応表]] [[描画フロー]]
 
-シーン全体の光と空気を担当する Singleton（エンジン層）。**影・空と森の背景・霧と光の筋・水面の波紋・水しぶき**をまとめて扱う。`SetEnabled(true)` のシーンだけで働き、[[TitleScene]] は従来の見た目のまま。
+シーン全体の光と空気を担当する Singleton（エンジン層）。**影・空と森の背景・霧と光の筋・水面の波紋・水しぶき・視界を塞ぐ葉の消去**をまとめて扱う。`SetEnabled(true)` のシーンだけで働き、[[TitleScene]] は従来の見た目のまま。
 
 ```mermaid
 classDiagram
@@ -20,7 +20,11 @@ classDiagram
     +SetWaterLevel(y)
     +Update(dt, sun)
     +Bind(commandList)
-    +BeginShadowPass(view, projection, cameraPosition) / EndShadowPass()
+    +SetCamera(view, projection, cameraPosition)
+    +BeginStaticShadowPass() bool / EndStaticShadowPass()
+    +InvalidateStaticShadow()
+    +BeginShadowPass() / EndShadowPass()
+    +SetLeafClearing(center, radius, viewTarget, viewRadius)
     +DrawSky() / DrawAtmosphere() / DrawSplashes()
     +GetShadowPso(alphaCutout)
     +AddRipple(position, strength)
@@ -28,7 +32,7 @@ classDiagram
     +ClearWaterEffects()
     +DrawImGui()
     -data_ : EnvironmentData*
-    -shadowMap_ : ComPtr~ID3D12Resource~
+    -shadowMap_ / staticShadowMap_ : ComPtr~ID3D12Resource~
   }
   GameScene ..> SceneEnvironment
   PalaceStage ..> SceneEnvironment : 影の範囲・水面の高さ
@@ -38,7 +42,11 @@ classDiagram
 ## 描画の順番
 ```mermaid
 flowchart TD
-  A["BeginShadowPass<br/>影マップ(4096×4096)へ切り替え"] --> B["宮殿・植物・プレイヤーを深度だけ描く"]
+  S["SetCamera"] --> Q{"BeginStaticShadowPass<br/>宮殿・植物・光に変化あり？"}
+  Q -->|Yes| P["宮殿・植物を staticShadowMap_ へ描く<br/>→ EndStaticShadowPass"]
+  Q -->|No| A
+  P --> A["BeginShadowPass<br/>staticShadowMap_ を shadowMap_ へコピー"]
+  A --> B["プレイヤーの影を重ねて描く"]
   B --> C["EndShadowPass → Scene RT へ戻す"]
   C --> D["DrawSky<br/>空と森を画面全体に描く"]
   D --> E["通常のモデル描画"]
@@ -46,6 +54,27 @@ flowchart TD
   F --> G["DrawSplashes<br/>水しぶきの粒"]
 ```
 `DrawSky` が画面全体を塗るため、建物の隙間からクリア色（青）が見えない。
+
+## 影の使い回し
+宮殿と植物は普段動かないため、その影は `staticShadowMap_`（4096×4096）に一度だけ描いて使い回す。描き直すのは次のときだけ。
+- 光の向き・影の範囲が変わったとき（`lightViewProj` を比較）
+- `InvalidateStaticShadow()` が呼ばれたとき。[[PalaceStage]] が、植物の成長中・配置の変更・メッシュの表示や切り抜き設定の変更を見つけて呼ぶ
+
+> [!note] 効果（GPU時間の計測例: Release・1280×720・RTX 4060 Laptop・植物あり）
+> | | 変更前 | 変更後 |
+> |---|---|---|
+> | 影 | 約12.6ms | 約0.6ms（植物の成長中は約4.7ms） |
+> | シーン全体 | 約24ms | 約2.2〜2.5ms（成長中は約6.5ms） |
+>
+> 頂点を GPU 専用メモリへ移した効果（→ [[ModelLoader]]）も含む。
+
+## 視界を塞ぐ葉の消去
+`SetLeafClearing` で指定した範囲の葉（`translucency > 0` の素材）を [[Object3d_PS]] が点描のように間引いて消す。幹・枝と影は残る。[[GameScene]] が毎フレーム設定する。
+
+| 範囲 | 形 | 使う場面 |
+|---|---|---|
+| `leafClearCenter` / `leafClearRadius` | プレイヤーを中心とする球（最大 6m） | Skill2 の発動から着地まで。半径をなめらかに増減する |
+| `leafViewTarget` / `leafViewRadius` | カメラから注視点までの筒（半径 0.9m） | 追従カメラ中は常に |
 
 ## 各機能の仕組み
 | 機能 | シェーダー | 内容 |
@@ -73,6 +102,6 @@ flowchart TD
 
 > [!warning] 注意点
 > - 粒の数は `SceneEnvironment.cpp` の `kSplashParticles` と `Splash.VS.hlsl` の `kParticles` の両方に書かれている。
-> - 影と通常描画で宮殿・植物・プレイヤーを2回描く。計測例（Release・1280×720・RTX 4060 Laptop・植物あり）では、無効時 約21ms、有効時 約26ms。
+> - 宮殿や植物の形を変える処理を足すときは、`InvalidateStaticShadow()` も呼ばないと古い影が残る。
 > - [[ExtraModelManager]] の追加モデルは影を受けるが、落とさない。
 > - Inspector での調整値は `save_data.json` に保存されない。

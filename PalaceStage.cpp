@@ -117,7 +117,9 @@ void PalaceStage::RebuildCollision() {
 	collisionTransform_ = transform_;
 	previousTransform_ = transform_;
 	if (!palaceStatic_) { return; }
-	collision_.Build(*palaceStatic_, MakeAffineMatrix(transform_.scale, transform_.rotate, transform_.translate));
+	const Matrix4x4 world = MakeAffineMatrix(transform_.scale, transform_.rotate, transform_.translate);
+	collision_.Build(palaceStatic_->instances, world);
+	if (treeBark_) { treeCollision_.Build(treeBark_->mergedInstances, world); }
 
 	// 影の計算範囲も宮殿全体に合わせる（元モデルで中心の高さ約400、半径約1000）
 	auto* environment = SceneEnvironment::GetInstance();
@@ -155,6 +157,25 @@ void PalaceStage::Update(float dt) {
 
 	foliage_.Update(dt);
 	SceneModelUtils::UpdateModelUV(palaceStatic_);
+	InvalidateShadowIfChanged();
+}
+
+void PalaceStage::InvalidateShadowIfChanged() {
+	std::vector<float> state = {
+		transform_.scale.x, transform_.scale.y, transform_.scale.z,
+		transform_.rotate.x, transform_.rotate.y, transform_.rotate.z,
+		transform_.translate.x, transform_.translate.y, transform_.translate.z,
+		foliage_.GetProgress(), foliage_.GetWaveSpread()
+	};
+	if (palaceStatic_) {
+		for (const auto& inst : palaceStatic_->instances) {
+			state.push_back(static_cast<float>((inst.visible ? 1 : 0) + (inst.alphaCutout ? 2 : 0) + static_cast<int>(inst.blendMode) * 4));
+		}
+	}
+	if (state != shadowState_) {
+		shadowState_ = std::move(state);
+		SceneEnvironment::GetInstance()->InvalidateStaticShadow();
+	}
 }
 
 void PalaceStage::Draw(
@@ -170,15 +191,27 @@ void PalaceStage::Draw(
 	if (folHanging_) { ModelDraw::Draw(folHanging_.get(), transform_, viewMatrix, projectionMatrix, cameraPosition); }
 }
 
+bool PalaceStage::AreTreesGrown() const {
+	constexpr float kSolidProgress = 0.6f; // 幹がほぼ伸び切る成長度
+	return foliage_.IsTargetVisible() && foliage_.GetProgress() >= kSolidProgress;
+}
+
+bool PalaceStage::RaycastCameraObstacle(const Vector3& from, const Vector3& to, float& outT) const {
+	const bool hitBuilding = collision_.Raycast(from, to, outT);
+	float treeT = 0.0f;
+	if (AreTreesGrown() && treeCollision_.Raycast(from, to, treeT) && (!hitBuilding || treeT < outT)) {
+		outT = treeT;
+		return true;
+	}
+	return hitBuilding;
+}
+
 std::vector<Vector3> PalaceStage::CollectTreeTargets() const {
 	std::vector<Vector3> targets;
 	if (!treeBark_ || treeBark_->foliagePivots.empty()) {
 		return targets;
 	}
-	constexpr float kClimbableProgress = 0.6f; // 幹がほぼ伸び切る成長度
-	if (!foliage_.IsTargetVisible() || foliage_.GetProgress() < kClimbableProgress) {
-		return targets;
-	}
+	if (!AreTreesGrown()) { return targets; }
 	const Matrix4x4 palaceWorld = MakeAffineMatrix(
 		transform_.scale,
 		transform_.rotate,
@@ -208,7 +241,11 @@ void PalaceStage::DrawTransformImGui() {
 		ImGui::SameLine();
 		if (ImGui::Button("0.1")) { transform_.scale = { 0.1f, 0.1f, 0.1f }; }
 		ImGui::SameLine();
-		if (ImGui::Button("0.5")) { transform_.scale = { 0.5f, 0.5f, 0.5f }; }
+		if (ImGui::Button("0.12")) { transform_.scale = { 0.12f, 0.12f, 0.12f }; }
+		ImGui::SameLine();
+		if (ImGui::Button("0.15")) { transform_.scale = { 0.15f, 0.15f, 0.15f }; }
+		ImGui::SameLine();
+		if (ImGui::Button("0.17")) { transform_.scale = { 0.17f, 0.17f, 0.17f }; }
 	}
 #endif
 }

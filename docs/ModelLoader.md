@@ -36,7 +36,8 @@ classDiagram
     +Draw(overrideTex)
   }
   class RenderMeshInstance {
-    vertexResource / vertexBufferView / vertexCount
+    vertexResource / vertexGpuResource
+    vertexBufferView / vertexCount
     materialResource / materialData
     wvpResource / wvpData
     transform
@@ -73,6 +74,9 @@ classDiagram
 
 ## Model = メッシュ(マテリアル)ごとの RenderMeshInstance の束
 Assimp がマテリアル単位で分割した `aiMesh`（`ModelData.meshes`）1 つにつき、1 つの `RenderMeshInstance`（= 描画 1 回分）が生成される。各 instance が **自分専用の頂点・Material・WVP バッファ** を持ち、UV / Transform / BlendMode / 表示フラグも個別に管理する。
+
+> [!note] 頂点バッファは2つ
+> `vertexResource` は CPU から読める元データ（UPLOAD ヒープ。[[StageCollision]] の作成にも使う）、`vertexGpuResource` は描画用の GPU 専用メモリ（DEFAULT ヒープ）。読み込み時に `CopyToGpuMemory` が転送し、`vertexBufferView` は後者を指す。UPLOAD のまま描くと毎フレーム全頂点が転送され、大きなモデルで重くなる。読み込み後に `vertexResource` を書き換えても描画には反映されない。
 
 | 描画リスト | 作る関数 | 用途 |
 |---|---|---|

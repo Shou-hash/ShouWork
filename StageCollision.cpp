@@ -53,7 +53,7 @@ namespace {
 	}
 }
 
-void StageCollision::Build(const Model& model, const Matrix4x4& world) {
+void StageCollision::Build(const std::vector<RenderMeshInstance>& instances, const Matrix4x4& world) {
 	triangles_.clear();
 	cellStart_.clear();
 	cellTriangles_.clear();
@@ -66,7 +66,7 @@ void StageCollision::Build(const Model& model, const Matrix4x4& world) {
 	waterMax_ = boundsMax_;
 
 	std::vector<VertexData> vertices;
-	for (const auto& inst : model.instances) {
+	for (const auto& inst : instances) {
 		if (!inst.vertexResource || inst.vertexCount < 3) { continue; }
 		// 頂点バッファは書き込み専用メモリで読み出しが遅いため、一括コピーしてから使う
 		VertexData* mapped = nullptr;

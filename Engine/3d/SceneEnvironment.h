@@ -40,6 +40,11 @@ struct EnvironmentData {
 	Vector4 ripples[kMaxRipples];         // xy: XZ位置, z: 経過時間, w: 強さ
 	Vector4 splashPosition[kMaxSplashes]; // xyz: 位置, w: 経過時間
 	Vector4 splashParam[kMaxSplashes];    // xy: 進行方向の速度(XZ), z: 強さ, w: 乱数の種
+
+	Vector3 leafClearCenter; // この球の中の葉を描かない
+	float leafClearRadius;
+	Vector3 leafViewTarget;  // カメラからこの点までの視界に入る葉を描かない
+	float leafViewRadius;
 };
 
 // シーン全体の光と空気: 影・空と森の背景・光の筋を含む霧・水面の波紋と水しぶき
@@ -69,8 +74,15 @@ public:
 	// Object3D のルートシグネチャ設定後に必ず呼ぶ（b5 / t1 / t2 を割り当てる）
 	void Bind(ID3D12GraphicsCommandList* commandList);
 
-	// 描画の順番: BeginShadowPass → モデル → EndShadowPass → DrawSky → モデル → DrawAtmosphere → DrawSplashes
-	void BeginShadowPass(const Matrix4x4& view, const Matrix4x4& projection, const Vector3& cameraPosition);
+	// 描画の順番: SetCamera → (必要なときだけ BeginStaticShadowPass → 動かないモデル → EndStaticShadowPass)
+	//   → BeginShadowPass → 動くモデル → EndShadowPass → DrawSky → モデル → DrawAtmosphere → DrawSplashes
+	void SetCamera(const Matrix4x4& view, const Matrix4x4& projection, const Vector3& cameraPosition);
+	// 建物や植物の影は描いた結果を使い回す。光の向きや形が変わったときだけ true を返し、描き直しを求める
+	bool BeginStaticShadowPass();
+	void EndStaticShadowPass();
+	void InvalidateStaticShadow() { isStaticShadowDirty_ = true; }
+	// 使い回す影の上に、毎フレーム動くモデルの影を重ねる
+	void BeginShadowPass();
 	void EndShadowPass();
 	void DrawSky();
 	void DrawAtmosphere();
@@ -80,6 +92,9 @@ public:
 	ID3D12PipelineState* GetShadowPso(bool alphaCutout) const {
 		return alphaCutout ? shadowCutoutPso_.Get() : shadowPso_.Get();
 	}
+
+	// 視界を塞ぐ葉を消す範囲（半径 0 なら消さない）。影はそのまま残る
+	void SetLeafClearing(const Vector3& center, float radius, const Vector3& viewTarget, float viewRadius);
 
 	// 水面の演出
 	void AddRipple(const Vector3& position, float strength);
@@ -94,7 +109,9 @@ private:
 	SceneEnvironment(const SceneEnvironment&) = delete;
 	SceneEnvironment& operator=(const SceneEnvironment&) = delete;
 
-	void CreateShadowMap();
+	void CreateShadowMaps();
+	D3D12_CPU_DESCRIPTOR_HANDLE GetShadowDsv(uint32_t index) const;
+	void BeginShadowTarget(uint32_t dsvIndex);
 	void CreatePipelines(IDxcUtils* dxcUtils, IDxcCompiler3* dxcCompiler, IDxcIncludeHandler* dxcIncludeHandler);
 	void UpdateLightMatrix();
 	void DrawFullscreen(ID3D12PipelineState* pso);
@@ -108,8 +125,11 @@ private:
 	Microsoft::WRL::ComPtr<ID3D12Resource> constantResource_;
 	EnvironmentData* data_ = nullptr;
 
-	Microsoft::WRL::ComPtr<ID3D12Resource> shadowMap_;
-	Microsoft::WRL::ComPtr<ID3D12DescriptorHeap> shadowDsvHeap_;
+	Microsoft::WRL::ComPtr<ID3D12Resource> shadowMap_;       // シェーダーが読む完成版
+	Microsoft::WRL::ComPtr<ID3D12Resource> staticShadowMap_; // 動かないモデルだけの影
+	Microsoft::WRL::ComPtr<ID3D12DescriptorHeap> shadowDsvHeap_; // [0] shadowMap_ / [1] staticShadowMap_
+	bool isStaticShadowDirty_ = true;
+	Matrix4x4 staticShadowViewProj_{};
 	uint32_t shadowSrvIndex_ = UINT32_MAX;
 
 	Microsoft::WRL::ComPtr<ID3D12PipelineState> shadowPso_;

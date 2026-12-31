@@ -62,7 +62,7 @@ file: Engine/base/DirectXCommon.h / Engine/base/DirectXCommon.cpp
 | `BindSceneRenderTarget()` | 描画先・Viewport・Scissor を Scene RT に戻す（影の描画後など） |
 | `BeginSceneDepthRead()` / `EndSceneDepthRead()` | Scene 深度をシェーダーから読める状態にする / 書き込みへ戻す。`GetSceneDepthSrvHandle()` で参照する → [[SceneEnvironment]] |
 | `GetSceneSrvHandle()` / `GetSceneRawSrvHandle()` / `SetSceneDisplaySrvHandle(h)` | `sceneDisplaySrvHandleGPU_` 設定済みなら `GetSceneSrvHandle()` はそちら（ポストプロセス出力）を返す |
-| `PreDraw()` / `PostDraw()` | `PRESENT <-> RENDER_TARGET` 遷移。Viewport/Scissor は `backBufferWidth_/Height_`。`PostDraw` で `Close` → `Execute` → `Present(1,0)` → **毎フレーム Fence 完了待機** → `UpdateFixFPS()` (`sleep_for(1us)` ループで `1/60s`) → Allocator/List リセット |
+| `PreDraw()` / `PostDraw()` | `PRESENT <-> RENDER_TARGET` 遷移。Viewport/Scissor は `backBufferWidth_/Height_`。`PostDraw` で `Close` → `Execute` → `Present(1,0)` → **毎フレーム Fence 完了待機** → `UpdateFixFPS()`（`1/65s` より早いときだけ、`yield` ループで `1/60s` まで待つ。60Hz では垂直同期に任せる） → Allocator/List リセット |
 | `ResizeSwapChain(w, h)` | 0 または同サイズなら無視。`WaitForGPU()` 後、SwapChain 2枚と Main 深度のみ再生成（**Scene RT / 深度はリサイズしない**） |
 | `GetBackBufferWidth()` / `GetBackBufferHeight()` | バックバッファ現在サイズ |
 | `WaitForGPU()` / `Finalize()` | Fence 完了待機 / `WaitForGPU()` 後に `fenceEvent_` クローズ |

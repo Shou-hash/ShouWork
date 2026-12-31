@@ -73,16 +73,16 @@ classDiagram
   3. `lighting_.Initialize(device, ctx_.srvManager)` → `ModelLoader::Initialize`（白テクスチャ渡し）→ `ModelDraw::Initialize`（平行光源リソース渡し）
   4. `palace_.Initialize("Resources/ForestCanal_Palace_v2/")`
   5. `player_.Initialize("Resources/Characters_v2/Player/")`、初期位置 `{0, 0, -15}` 設定、**Skill1（種を植える）コールバックに `palace_.GrowFoliageIfHidden()` を登録**
-  6. 当たり判定 `palace_.GetCollision()` を `player_` と `cameraController_` へ渡す
+  6. 当たり判定 `palace_.GetCollision()` を `player_` へ、`palace_` を `cameraController_` へ渡す
   7. [[SceneEnvironment]] を有効にし、水に触れたコールバックへ `AddRipple`（常に）と `AddSplash`（強さ 0.3 以上）を登録。ポストプロセスの `gamma` を 2.0 にする
 - **`Update`**:
   1. `IsGameKeyboardBlocked()` 取得 → `HandleSceneShortcuts()`
   2. `dt = Time::GetDeltaTime()`
   3. `PlayerFollow` モードかつ非ブロック時のみ `ctx_.input` を渡して `player_.Update(dt, ..., cameraController_.GetPlayerCamYaw(), cameraController_.GetCameraForward(), palace_.CollectTreeTargets())`
-  4. `cameraController_.Update()` → `lighting_.Update()` → `palace_.Update(dt)` → `SceneEnvironment::Update(dt, 平行光源)` → `SceneModelUtils::UpdateModelUV(player_.GetBaseModel())` → `extraModels_.Update()`
+  4. `cameraController_.Update()` → `lighting_.Update()` → `palace_.Update(dt)` → `UpdateLeafClearing(dt)`（視界を塞ぐ葉を消す範囲を [[SceneEnvironment]] へ設定）→ `SceneEnvironment::Update(dt, 平行光源)` → `SceneModelUtils::UpdateModelUV(player_.GetBaseModel())` → `extraModels_.Update()`
 - **`Draw`**:
   1. `LightManger::GetInstance()->SetCameraPosition(activeCameraPos)`
-  2. 影: `BeginShadowPass` → `palace_` / `player_` の `Draw` → `EndShadowPass`、続けて `DrawSky`（背景）
+  2. 影: `SetCamera` → 変化したときだけ `BeginStaticShadowPass` → `palace_.Draw()` → `EndStaticShadowPass`、毎フレーム `BeginShadowPass` → `player_.Draw()` → `EndShadowPass`、続けて `DrawSky`（背景）
   3. `ModelDraw::PreDraw()` → `palace_.Draw()` → `player_.Draw()`（一人称視点の間は省略）→ `extraModels_.Draw()` → `ModelDraw::PostDraw()`
   4. `DrawAtmosphere`（霧と光の筋）→ `DrawSplashes`（水しぶき）。2 と 4 は [[SceneEnvironment]] が有効なときだけ
 - **`Finalize`**: `ctx_.sound->SoundUnload(&soundData_)` → `SceneEnvironment` を無効化・`gamma` を 1.0 に戻す → `extraModels_.Clear()` → `lighting_.Finalize()`（白テクスチャ SRV 解放）

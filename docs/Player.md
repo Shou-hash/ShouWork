@@ -30,6 +30,7 @@ classDiagram
     +GetViewHint() PlayerViewHint
     +GetFacePosition() Vector3
     +GetTreeOutwardYaw() float
+    +IsUsingTreeSkill() bool
     +SetVineBoneName(name) 他 調整用 Setter
     +GetBaseModel() shared_ptr~Model~
     -HandleInputAndMovement(...)
@@ -137,7 +138,8 @@ flowchart TD
 | 浮遊の高さ / 揺れ幅 / 揺れの速さ | 0.35 / 0.14 / 2.6 |
 
 > [!warning] 注意点
-> - **当たり判定は宮殿本体だけ**で、木や茂みはすり抜ける → [[StageCollision]]
+> - **当たり判定は宮殿本体だけ**で、木や茂みはすり抜ける（追従カメラは幹・枝でも止まる）→ [[StageCollision]]
+> - Skill2 の間（`IsUsingTreeSkill()`）は、[[GameScene]] が周りの葉を消して視界を空ける → [[SceneEnvironment]]
 > - **クリップ用 GLB もメモリに残る**: コメントには「メッシュ二重常駐を避ける」とあるが、[[ModelLoader]] のキャッシュが強参照なので、7ファイル分のメッシュも `ModelLoader::Finalize()` まで解放されない。
 > - 読み込めたクリップ数に関係なく、ログには `8 animation states` と出る。
 > - Inspector の Rotation は、更新のたびに `facingYaw_` などから計算した値で上書きされる。

@@ -17,7 +17,7 @@ file: Engine/shaders/Object3D.PS.hlsl
 | `gSpotLight` | b4 | `color` / `position` / `intensity` / `direction` / `distance` / `decay` / `cosAngle` / `cosFalloffStart` |
 | `gTexture` | t0 | `Texture2D<float4>` |
 | `gSampler` | s0 | 静的サンプラー(Linear, Wrap) |
-| `gEnv` | b5 | 影・環境光・霧・波紋（`EnvironmentData`） |
+| `gEnv` | b5 | 影・環境光・霧・波紋・葉を消す範囲（`EnvironmentData`） |
 | `gShadowMap` / `gShadowSampler` | t1 / s1 | 影マップと比較サンプラー |
 
 ## 処理フロー
@@ -26,7 +26,9 @@ flowchart TD
   A["texcoord を (u,v,0,1) として<br/>uvTransform で変換"] --> B["テクスチャをSample"]
   B --> C{"tex.a <= 0.5 ?"}
   C -->|Yes| D["discard(2値抜き)"]
-  C -->|No| E{"enableLighting"}
+  C -->|No| C2{"葉で、視界を空ける範囲内？<br/>(ComputeLeafVisibility)"}
+  C2 -->|"間引き対象"| D
+  C2 -->|No| E{"enableLighting"}
   E -->|"1 Lambert"| F["DirectionalLight 拡散反射(max(N·-L, 0))"]
   E -->|"2 HalfLambert"| G["DirectionalLight 拡散反射(Half Lambert²)"]
   E -->|"3 Phong"| P["DirectionalLight Half Lambert²<br/>+ reflect() 鏡面反射"]

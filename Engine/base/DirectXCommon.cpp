@@ -875,12 +875,14 @@ void DirectXCommon::InitializeFixFPS() {
 
 void DirectXCommon::UpdateFixFPS() {
 	const std::chrono::microseconds kMinTime(uint64_t(1000000.0f / 60.0f));
+	// 60Hz のモニターでは垂直同期だけで 1/60 秒になる。わずかに早いだけなら待たず、次の同期を逃さないようにする
+	const std::chrono::microseconds kMinCheckTime(uint64_t(1000000.0f / 65.0f));
 	std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now();
 	std::chrono::microseconds elapsed = std::chrono::duration_cast<std::chrono::microseconds>(now - reference_);
 
-	if (elapsed < kMinTime) {
+	if (elapsed < kMinCheckTime) {
 		while (std::chrono::steady_clock::now() - reference_ < kMinTime) {
-			std::this_thread::sleep_for(std::chrono::microseconds(1));
+			std::this_thread::yield(); // sleep_for は最大で約15ms余分に眠ることがあり、コマ落ちの原因になる
 		}
 	}
 	reference_ = std::chrono::steady_clock::now();

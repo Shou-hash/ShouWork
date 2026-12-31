@@ -19,7 +19,8 @@ enum class ClusterPivotMode {
 };
 
 struct RenderMeshInstance {
-	Microsoft::WRL::ComPtr<ID3D12Resource> vertexResource = nullptr;
+	Microsoft::WRL::ComPtr<ID3D12Resource> vertexResource = nullptr;    // CPU から読み書きできる元データ（転送元・当たり判定の作成用）
+	Microsoft::WRL::ComPtr<ID3D12Resource> vertexGpuResource = nullptr; // 描画に使う GPU 専用メモリ上のコピー
 	D3D12_VERTEX_BUFFER_VIEW vertexBufferView{};
 	UINT vertexCount = 0;
 	Microsoft::WRL::ComPtr<ID3D12Resource> materialResource = nullptr;

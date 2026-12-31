@@ -390,8 +390,36 @@ namespace {
 		model->UpdateSkinningBuffer();
 	}
 
+	// 頂点を GPU 専用メモリへ転送する。CPU 側メモリのまま描画すると、毎フレーム全頂点を転送することになり重い
+	Microsoft::WRL::ComPtr<ID3D12Resource> CopyToGpuMemory(
+		ID3D12Device* device,
+		ID3D12GraphicsCommandList* commandList,
+		ID3D12Resource* source)
+	{
+		const D3D12_RESOURCE_DESC desc = source->GetDesc();
+		D3D12_HEAP_PROPERTIES heapProperties{};
+		heapProperties.Type = D3D12_HEAP_TYPE_DEFAULT;
+		Microsoft::WRL::ComPtr<ID3D12Resource> resource;
+		HRESULT hr = device->CreateCommittedResource(
+			&heapProperties, D3D12_HEAP_FLAG_NONE, &desc,
+			D3D12_RESOURCE_STATE_COMMON, nullptr, IID_PPV_ARGS(&resource));
+		assert(SUCCEEDED(hr));
+		if (FAILED(hr)) { return nullptr; }
+
+		commandList->CopyBufferRegion(resource.Get(), 0, source, 0, desc.Width);
+		D3D12_RESOURCE_BARRIER barrier{};
+		barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+		barrier.Transition.pResource = resource.Get();
+		barrier.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+		barrier.Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_DEST;
+		barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER;
+		commandList->ResourceBarrier(1, &barrier);
+		return resource;
+	}
+
 	RenderMeshInstance CreateRenderInstance(
 		ID3D12Device* device,
+		ID3D12GraphicsCommandList* commandList,
 		const std::vector<VertexData>& vertices,
 		const MaterialData& material,
 		D3D12_GPU_DESCRIPTOR_HANDLE srvHandle,
@@ -410,6 +438,12 @@ namespace {
 		VertexData* vData = nullptr;
 		inst.vertexResource->Map(0, nullptr, reinterpret_cast<void**>(&vData));
 		std::memcpy(vData, vertices.data(), sizeof(VertexData) * inst.vertexCount);
+		if (commandList) {
+			inst.vertexGpuResource = CopyToGpuMemory(device, commandList, inst.vertexResource.Get());
+			if (inst.vertexGpuResource) {
+				inst.vertexBufferView.BufferLocation = inst.vertexGpuResource->GetGPUVirtualAddress();
+			}
+		}
 
 		inst.materialResource = CreateBufferResource(device, sizeof(Material));
 		inst.materialResource->Map(0, nullptr, reinterpret_cast<void**>(&inst.materialData));
@@ -592,7 +626,7 @@ std::shared_ptr<Model> ModelLoader::LoadModel(const std::string& directoryPath, 
 		}
 
 		std::string instName = !mesh.name.empty() ? mesh.name : ("Mesh_" + std::to_string(meshIdx));
-		model->instances.push_back(CreateRenderInstance(sDevice_, mesh.vertices, mesh.material, srvHandle, instName, mesh.materialName));
+		model->instances.push_back(CreateRenderInstance(sDevice_, sCommandList_, mesh.vertices, mesh.material, srvHandle, instName, mesh.materialName));
 	}
 
 	sModelMap_[key] = model;
@@ -676,7 +710,7 @@ std::shared_ptr<Model> ModelLoader::LoadClusteredModel(
 		}
 
 		RenderMeshInstance mergedInst = CreateRenderInstance(
-			sDevice_, bakedVerts, mesh.material, srvHandle, baseName + "_merged", mesh.materialName);
+			sDevice_, sCommandList_, bakedVerts, mesh.material, srvHandle, baseName + "_merged", mesh.materialName);
 		mergedInst.useLocalMatrix = false;
 		mergedInst.visible = true;
 		model->mergedInstances.push_back(std::move(mergedInst));

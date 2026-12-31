@@ -31,6 +31,10 @@ struct EnvironmentData
     float4 ripples[kMaxRipples];
     float4 splashPosition[kMaxSplashes];
     float4 splashParam[kMaxSplashes];
+    float3 leafClearCenter;
+    float leafClearRadius;
+    float3 leafViewTarget;
+    float leafViewRadius;
 };
 ConstantBuffer<EnvironmentData> gEnv : register(b5);
 Texture2D<float> gShadowMap : register(t1);
