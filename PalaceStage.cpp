@@ -208,7 +208,7 @@ void PalaceStage::DrawTransformImGui() {
 		ImGui::SameLine();
 		if (ImGui::Button("0.1")) { transform_.scale = { 0.1f, 0.1f, 0.1f }; }
 		ImGui::SameLine();
-		if (ImGui::Button("1.0")) { transform_.scale = { 1.0f, 1.0f, 1.0f }; }
+		if (ImGui::Button("0.5")) { transform_.scale = { 0.5f, 0.5f, 0.5f }; }
 	}
 #endif
 }
