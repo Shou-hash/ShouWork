@@ -13,6 +13,27 @@ namespace {
 	constexpr float kSplashLife = 1.4f;
 	constexpr uint32_t kSplashParticles = 320; // Splash.VS.hlsl の kParticles と同じ値
 	constexpr float kInactiveAge = 1000.0f;
+
+	// 砂漠の広がり方。宮殿の端まで覆い終わる半径で止める
+	constexpr float kDesertSpreadSpeed = 15.0f;
+	constexpr float kForestReturnSpeed = 18.0f;
+	constexpr float kDesertMaxRadius = 90.0f;
+	constexpr float kShadowNormalBias = 0.06f;
+
+	constexpr EnvironmentColors kDesertColors = {
+		{ 0.34f, 0.27f, 0.22f }, // ambientSky
+		{ 0.17f, 0.11f, 0.07f }, // ambientGround
+		{ 0.34f, 0.195f, 0.105f }, // hazeColor
+		{ 0.56f, 0.50f, 0.46f }, // skyZenith
+		{ 0.74f, 0.44f, 0.24f }, // skyHorizon
+		{ 0.36f, 0.20f, 0.10f }, // forestColor（砂丘の色）
+		0.011f, 0.011f, 0.70f
+	};
+
+	float Mix(float a, float b, float t) { return a + (b - a) * t; }
+	Vector3 Mix(const Vector3& a, const Vector3& b, float t) {
+		return { Mix(a.x, b.x, t), Mix(a.y, b.y, t), Mix(a.z, b.z, t) };
+	}
 }
 
 SceneEnvironment* SceneEnvironment::GetInstance() {
@@ -41,17 +62,18 @@ void SceneEnvironment::Initialize(
 	data_->invViewProj = MakeIdentity4x4();
 	data_->sunDirection = { 0.0f, -1.0f, 0.0f };
 	data_->shadowStrength = 1.0f;
-	data_->ambientSky = { 0.21f, 0.265f, 0.33f };
-	data_->ambientGround = { 0.075f, 0.090f, 0.080f };
-	data_->hazeColor = { 0.15f, 0.21f, 0.29f };
-	data_->fogDensity = 0.010f;
-	data_->fogHeightFalloff = 0.012f;
-	data_->shaftIntensity = 0.85f;
-	data_->skyZenith = { 0.62f, 0.72f, 0.80f };
-	data_->skyHorizon = { 0.30f, 0.39f, 0.46f };
-	data_->forestColor = { 0.035f, 0.060f, 0.058f };
+	forestColors_ = {
+		{ 0.21f, 0.265f, 0.33f },   // ambientSky
+		{ 0.075f, 0.090f, 0.080f }, // ambientGround
+		{ 0.15f, 0.21f, 0.29f },    // hazeColor
+		{ 0.62f, 0.72f, 0.80f },    // skyZenith
+		{ 0.30f, 0.39f, 0.46f },    // skyHorizon
+		{ 0.035f, 0.060f, 0.058f }, // forestColor
+		0.010f, 0.012f, 0.85f
+	};
+	UpdateColors();
 	data_->shadowTexelSize = 1.0f / static_cast<float>(kShadowMapSize);
-	data_->shadowNormalBias = 0.06f;
+	SetWorldScale(worldScale_);
 	ClearWaterEffects();
 
 	CreateShadowMaps();
@@ -241,6 +263,13 @@ void SceneEnvironment::SetWaterLevel(float y) {
 	if (data_) { data_->waterY = y; }
 }
 
+void SceneEnvironment::SetWorldScale(float scale) {
+	worldScale_ = std::max(scale, 0.05f);
+	if (!data_) { return; }
+	data_->worldScale = worldScale_;
+	data_->shadowNormalBias = kShadowNormalBias * worldScale_;
+}
+
 void SceneEnvironment::SetLeafClearing(const Vector3& center, float radius, const Vector3& viewTarget, float viewRadius) {
 	if (!data_) { return; }
 	data_->leafClearCenter = center;
@@ -283,6 +312,8 @@ void SceneEnvironment::Update(float dt, const DirectionalLight& sun) {
 	data_->sunDirection = sun.direction;
 	data_->sunColor = { sun.color.x * sun.intensity, sun.color.y * sun.intensity, sun.color.z * sun.intensity };
 	UpdateLightMatrix();
+	UpdateBossEffects(dt);
+	UpdateColors();
 
 	for (auto& ripple : data_->ripples) { ripple.z = std::min(ripple.z + dt, kInactiveAge); }
 	for (auto& splash : data_->splashPosition) { splash.w = std::min(splash.w + dt, kInactiveAge); }
@@ -407,6 +438,194 @@ void SceneEnvironment::ClearWaterEffects() {
 	for (auto& splash : data_->splashPosition) { splash = { 0.0f, 0.0f, 0.0f, kInactiveAge }; }
 }
 
+void SceneEnvironment::StartDesert(const Vector3& center) {
+	if (!data_) { return; }
+	data_->desertCenter = center;
+	data_->desertRadius = std::max(data_->desertRadius, 0.01f);
+	data_->forestRadius = 0.0f;
+}
+
+void SceneEnvironment::RestoreForest(const Vector3& center) {
+	if (!data_ || !IsDesert()) { return; }
+	data_->forestCenter = center;
+	data_->forestRadius = 0.01f;
+}
+
+bool SceneEnvironment::IsDesertAt(const Vector3& position) const {
+	if (!data_) { return false; }
+	auto isInside = [&](const Vector3& center, float radius) {
+		const float dx = position.x - center.x, dz = position.z - center.z;
+		return radius > 0.0f && dx * dx + dz * dz < radius * radius;
+		};
+	return isInside(data_->desertCenter, data_->desertRadius) && !isInside(data_->forestCenter, data_->forestRadius);
+}
+
+void SceneEnvironment::StartSandstorm(const Vector3& center, float duration) {
+	SetStormCenter(center);
+	stormTimeLeft_ = duration;
+}
+
+void SceneEnvironment::SetStormCenter(const Vector3& center) {
+	if (data_) { data_->stormCenter = center; }
+}
+
+void SceneEnvironment::SetWhirlpool(const Vector3& center, float radius, float strength) {
+	if (data_) { data_->whirlpool = { center.x, center.z, radius, strength }; }
+}
+
+void SceneEnvironment::SetWaterContact(uint32_t index, const Vector3& center, float radius, float strength) {
+	if (!data_ || index >= EnvironmentData::kMaxWaterContacts) { return; }
+	data_->waterContacts[index] = { center.x, center.z, radius, strength };
+}
+
+void SceneEnvironment::AddShockwave(const Vector3& center, float strength, float speed, float maxRadius, float width) {
+	if (shockwaves_.size() >= EnvironmentData::kMaxShockwaves) { shockwaves_.erase(shockwaves_.begin()); }
+	shockwaves_.push_back({ center, strength, speed, maxRadius, width, 0.0f, false });
+}
+
+void SceneEnvironment::SetBossFrozen(bool isFrozen) {
+	if (isFrozen == isBossFrozen_) { return; }
+	isBossFrozen_ = isFrozen;
+	for (auto& shockwave : shockwaves_) { shockwave.isFrozen = isFrozen; }
+}
+
+void SceneEnvironment::StartLifeWave(const Vector3& center, float speed, float maxRadius) {
+	if (!data_) { return; }
+	data_->lifeCenter = center;
+	data_->lifeRadius = 0.01f;
+	data_->lifeWidth = 1.6f * worldScale_;
+	lifeSpeed_ = speed;
+	lifeMaxRadius_ = maxRadius;
+	lifeAfterglow_ = 1.0f;
+}
+
+void SceneEnvironment::SetWake(const Vector3& start, const Vector3& end, float strength, float width) {
+	if (!data_) { return; }
+	data_->wakeSegment = { start.x, start.z, end.x, end.z };
+	data_->wakeWidth = width;
+	wakeTarget_ = strength;
+}
+
+void SceneEnvironment::AddLight(const Vector3& position, float range, const Vector3& color, float duration) {
+	lights_.push_back({ position, range, color, duration, duration });
+}
+
+void SceneEnvironment::ClearBossEffects() {
+	shockwaves_.clear();
+	lights_.clear();
+	stormTimeLeft_ = 0.0f;
+	darknessTarget_ = 0.0f;
+	lifeAfterglow_ = 0.0f;
+	wakeTarget_ = 0.0f;
+	if (!data_) { return; }
+	data_->desertRadius = 0.0f;
+	data_->forestRadius = 0.0f;
+	data_->desertAmount = 0.0f;
+	data_->stormStrength = 0.0f;
+	data_->darkness = 0.0f;
+	data_->whirlpool = { 0.0f, 0.0f, 0.0f, 0.0f };
+	for (auto& contact : data_->waterContacts) { contact = { 0.0f, 0.0f, 0.0f, 0.0f }; }
+	for (auto& light : data_->effectLightPosition) { light = { 0.0f, 0.0f, 0.0f, 0.0f }; }
+	for (auto& shockwave : data_->shockwaveParam) { shockwave = { 0.0f, 1.0f, 0.0f, 0.0f }; }
+	isStaticShadowDirty_ = true;
+}
+
+void SceneEnvironment::UpdateBossEffects(float dt) {
+	const float desertMaxRadius = kDesertMaxRadius * worldScale_;
+	// 砂漠と森の境目を広げる。葉の影も変わるので、動いている間は影を描き直す
+	if (data_->forestRadius > 0.0f) {
+		data_->forestRadius += kForestReturnSpeed * worldScale_ * dt;
+		isStaticShadowDirty_ = true;
+		if (data_->forestRadius >= desertMaxRadius) {
+			data_->desertRadius = 0.0f;
+			data_->forestRadius = 0.0f;
+		}
+	}
+	else if (data_->desertRadius > 0.0f && data_->desertRadius < desertMaxRadius) {
+		data_->desertRadius = std::min(data_->desertRadius + kDesertSpreadSpeed * worldScale_ * dt, desertMaxRadius);
+		isStaticShadowDirty_ = true;
+	}
+	const float spread = std::clamp(data_->desertRadius / (45.0f * worldScale_), 0.0f, 1.0f);
+	const float restored = std::clamp(data_->forestRadius / (45.0f * worldScale_), 0.0f, 1.0f);
+	data_->desertAmount = spread * (1.0f - restored);
+
+	if (!isBossFrozen_) { stormTimeLeft_ = std::max(stormTimeLeft_ - dt, 0.0f); }
+	const float stormTarget = (stormTimeLeft_ > 0.0f) ? 1.0f : 0.0f;
+	data_->stormStrength = Mix(data_->stormStrength, stormTarget, 1.0f - std::exp(-1.3f * dt));
+	if (stormTarget == 0.0f && data_->stormStrength < 0.01f) { data_->stormStrength = 0.0f; }
+	data_->darkness = Mix(data_->darkness, darknessTarget_, 1.0f - std::exp(-2.2f * dt));
+
+	if (lifeAfterglow_ > 0.0f) {
+		data_->lifeRadius = std::min(data_->lifeRadius + lifeSpeed_ * dt, lifeMaxRadius_);
+		if (data_->lifeRadius >= lifeMaxRadius_) { lifeAfterglow_ = std::max(lifeAfterglow_ - dt / 2.5f, 0.0f); }
+	}
+	data_->lifeStrength = lifeAfterglow_;
+	data_->wakeStrength = Mix(data_->wakeStrength, wakeTarget_, 1.0f - std::exp(-(wakeTarget_ > 0.0f ? 20.0f : 1.8f) * dt));
+	if (wakeTarget_ <= 0.0f && data_->wakeStrength < 0.01f) { data_->wakeStrength = 0.0f; }
+
+	for (auto& shockwave : shockwaves_) {
+		if (!shockwave.isFrozen) { shockwave.radius += shockwave.speed * dt; }
+	}
+	std::erase_if(shockwaves_, [](const Shockwave& s) { return s.radius >= s.maxRadius; });
+	for (uint32_t i = 0; i < EnvironmentData::kMaxShockwaves; ++i) {
+		if (i >= shockwaves_.size()) {
+			data_->shockwaveParam[i] = { 0.0f, 1.0f, 0.0f, 0.0f };
+			continue;
+		}
+		const Shockwave& s = shockwaves_[i];
+		const float fade = 1.0f - s.radius / s.maxRadius;
+		data_->shockwaves[i] = { s.center.x, s.center.y, s.center.z, s.radius };
+		data_->shockwaveParam[i] = { s.strength * std::sqrt(fade), s.width, 0.0f, 0.0f };
+	}
+
+	for (uint32_t i = 0; i < EnvironmentData::kMaxEffectLights; ++i) {
+		if (i >= lights_.size()) {
+			data_->effectLightPosition[i] = { 0.0f, 0.0f, 0.0f, 0.0f };
+			continue;
+		}
+		const EffectLight& light = lights_[i];
+		const float fade = (light.duration > 0.0f) ? light.timeLeft / light.duration : 1.0f;
+		data_->effectLightPosition[i] = { light.position.x, light.position.y, light.position.z, light.range };
+		data_->effectLightColor[i] = { light.color.x * fade, light.color.y * fade, light.color.z * fade, 0.0f };
+	}
+	for (auto& light : lights_) { light.timeLeft -= dt; }
+	std::erase_if(lights_, [](const EffectLight& light) { return light.timeLeft <= 0.0f; });
+}
+
+void SceneEnvironment::UpdateColors() {
+	const EnvironmentColors& a = forestColors_;
+	const EnvironmentColors& b = kDesertColors;
+	const float t = data_->desertAmount;
+	// ボスの力が満ちている間は、赤黒い闇へ沈める
+	const float dark = data_->darkness;
+	auto shade = [dark](const Vector3& color, float keep) {
+		return Vector3{
+			color.x * Mix(1.0f, keep * 1.25f, dark),
+			color.y * Mix(1.0f, keep * 0.80f, dark),
+			color.z * Mix(1.0f, keep * 1.10f, dark) };
+		};
+	data_->ambientSky = shade(Mix(a.ambientSky, b.ambientSky, t), 0.24f);
+	data_->ambientGround = shade(Mix(a.ambientGround, b.ambientGround, t), 0.28f);
+	data_->hazeColor = shade(Mix(a.hazeColor, b.hazeColor, t), 0.14f);
+	data_->skyZenith = shade(Mix(a.skyZenith, b.skyZenith, t), 0.06f);
+	data_->skyHorizon = shade(Mix(a.skyHorizon, b.skyHorizon, t), 0.12f);
+	data_->forestColor = shade(Mix(a.forestColor, b.forestColor, t), 0.25f);
+	data_->sunColor = shade({
+		data_->sunColor.x * Mix(1.0f, 1.10f, t),
+		data_->sunColor.y * Mix(1.0f, 0.93f, t),
+		data_->sunColor.z * Mix(1.0f, 0.72f, t) }, 0.13f);
+	// 砂嵐の中では日差しが弱まる
+	const float sunKeep = 1.0f - 0.55f * data_->stormStrength;
+	data_->sunColor = { data_->sunColor.x * sunKeep, data_->sunColor.y * sunKeep, data_->sunColor.z * sunKeep };
+	// 宮殿が大きいほど遠くまで見通すので、同じ場所が同じ霞み方になるよう薄くする
+	data_->fogDensity = Mix(a.fogDensity, b.fogDensity, t) / worldScale_;
+	data_->fogHeightFalloff = Mix(a.fogHeightFalloff, b.fogHeightFalloff, t) / worldScale_;
+	data_->shaftIntensity = Mix(a.shaftIntensity, b.shaftIntensity, t);
+	if (data_->stormStrength > 0.0f) {
+		data_->hazeColor = Mix(data_->hazeColor, { 0.30f, 0.175f, 0.09f }, data_->stormStrength * 0.8f);
+	}
+}
+
 void SceneEnvironment::DrawImGui() {
 #ifdef USE_IMGUI
 	if (!data_) { return; }
@@ -415,14 +634,14 @@ void SceneEnvironment::DrawImGui() {
 	bool enabled = data_->enabled > 0.5f;
 	if (ImGui::Checkbox("Enable Environment", &enabled)) { SetEnabled(enabled); }
 	ImGui::SliderFloat("Shadow Strength", &data_->shadowStrength, 0.0f, 1.0f);
-	ImGui::ColorEdit3("Ambient Sky", &data_->ambientSky.x, ImGuiColorEditFlags_Float);
-	ImGui::ColorEdit3("Ambient Ground", &data_->ambientGround.x, ImGuiColorEditFlags_Float);
-	ImGui::ColorEdit3("Haze Color", &data_->hazeColor.x, ImGuiColorEditFlags_Float);
-	ImGui::SliderFloat("Fog Density", &data_->fogDensity, 0.0f, 0.1f, "%.4f");
-	ImGui::SliderFloat("Fog Height Falloff", &data_->fogHeightFalloff, 0.0f, 0.2f, "%.4f");
-	ImGui::SliderFloat("Light Shafts", &data_->shaftIntensity, 0.0f, 5.0f);
-	ImGui::ColorEdit3("Sky Zenith", &data_->skyZenith.x, ImGuiColorEditFlags_Float);
-	ImGui::ColorEdit3("Sky Horizon", &data_->skyHorizon.x, ImGuiColorEditFlags_Float);
-	ImGui::ColorEdit3("Forest Color", &data_->forestColor.x, ImGuiColorEditFlags_Float);
+	ImGui::ColorEdit3("Ambient Sky", &forestColors_.ambientSky.x, ImGuiColorEditFlags_Float);
+	ImGui::ColorEdit3("Ambient Ground", &forestColors_.ambientGround.x, ImGuiColorEditFlags_Float);
+	ImGui::ColorEdit3("Haze Color", &forestColors_.hazeColor.x, ImGuiColorEditFlags_Float);
+	ImGui::SliderFloat("Fog Density", &forestColors_.fogDensity, 0.0f, 0.1f, "%.4f");
+	ImGui::SliderFloat("Fog Height Falloff", &forestColors_.fogHeightFalloff, 0.0f, 0.2f, "%.4f");
+	ImGui::SliderFloat("Light Shafts", &forestColors_.shaftIntensity, 0.0f, 5.0f);
+	ImGui::ColorEdit3("Sky Zenith", &forestColors_.skyZenith.x, ImGuiColorEditFlags_Float);
+	ImGui::ColorEdit3("Sky Horizon", &forestColors_.skyHorizon.x, ImGuiColorEditFlags_Float);
+	ImGui::ColorEdit3("Forest Color", &forestColors_.forestColor.x, ImGuiColorEditFlags_Float);
 #endif
 }

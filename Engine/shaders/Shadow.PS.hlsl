@@ -20,5 +20,12 @@ void main(VertexShaderOutput input)
         float2 p = mul(float4(input.worldPosition, 1.0f), m).xy * metersPerUnit;
         float hole = EnvNoise(p * 0.75f + 11.3f) * 0.65f + EnvNoise(p * 2.1f) * 0.35f;
         clip(lerp(0.80f, 0.54f, gMaterial.translucency) - hole);
+
+        // 砂漠になった場所の葉は枯れて消えている
+        clip(WitherClip(input.worldPosition, DesertMask(input.worldPosition)));
+    }
+    if (gMaterial.dissolve > 0.0f)
+    {
+        clip(BurnRemain(input.texcoord, input.worldPosition, gMaterial.dissolve));
     }
 }

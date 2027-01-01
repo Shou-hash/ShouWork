@@ -21,8 +21,10 @@ struct Material
     uint enableLighting;
     float waterTime;
     float translucency; // 葉のように裏からの光を通す度合い (0〜1)
-    float padding;
+    float surfaceType; // 0: 地形・建物（砂漠化で砂に覆われる） / 1: キャラクター
     float4x4 uvTransform;
     float shininess;
-    float3 padding2;
+    float glow;     // キャラクターの赤・橙の部分を光らせる強さ
+    float flash;    // 攻撃を受けた瞬間に白く光る度合い (0〜1)
+    float dissolve; // 燃え尽きるように消える度合い (0〜1)
 };

@@ -164,6 +164,7 @@ copy "$(WindowsSdkDir)bin\$(TargetPlatformVersion)\x64\dxil.dll" "$(TargetDir)dx
     <ClCompile Include="Engine\2d\ContentBrowserPanel.cpp" />
     <ClCompile Include="Engine\2d\DebugConsole.cpp" />
     <ClCompile Include="Engine\2d\ImGuiManager.cpp" />
+    <ClCompile Include="Engine\2d\ScreenEffect.cpp" />
     <ClCompile Include="Engine\2d\Sprite.cpp" />
     <ClCompile Include="Engine\2d\TextureManager.cpp" />
     <ClCompile Include="Engine\3d\Camera.cpp" />
@@ -173,6 +174,8 @@ copy "$(WindowsSdkDir)bin\$(TargetPlatformVersion)\x64\dxil.dll" "$(TargetDir)dx
     <ClCompile Include="Engine\3d\ModelDraw.cpp" />
     <ClCompile Include="Engine\3d\ModelLoader.cpp" />
     <ClCompile Include="Engine\3d\SceneEnvironment.cpp" />
+    <ClCompile Include="Engine\3d\EffectRenderer.cpp" />
+    <ClCompile Include="Engine\3d\SkeletonPose.cpp" />
     <ClCompile Include="Engine\audio\Sound.cpp" />
     <ClCompile Include="Engine\base\BlendManager.cpp" />
     <ClCompile Include="Engine\base\ConvertString.cpp" />
@@ -205,12 +208,17 @@ copy "$(WindowsSdkDir)bin\$(TargetPlatformVersion)\x64\dxil.dll" "$(TargetDir)dx
     <ClCompile Include="SceneFactory.cpp" />
     <ClCompile Include="SceneLighting.cpp" />
     <ClCompile Include="StageCollision.cpp" />
+    <ClCompile Include="SkinWeightCleaner.cpp" />
+    <ClCompile Include="Boss.cpp" />
+    <ClCompile Include="CinematicDirector.cpp" />
+    <ClCompile Include="PlayerSkillEffects.cpp" />
     <ClCompile Include="TitleScene.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="Engine\2d\ContentBrowserPanel.h" />
     <ClInclude Include="Engine\2d\DebugConsole.h" />
     <ClInclude Include="Engine\2d\ImGuiManager.h" />
+    <ClInclude Include="Engine\2d\ScreenEffect.h" />
     <ClInclude Include="SceneModelUtils.h" />
     <ClInclude Include="Engine\2d\Sprite.h" />
     <ClInclude Include="Engine\2d\TextureManager.h" />
@@ -221,6 +229,8 @@ copy "$(WindowsSdkDir)bin\$(TargetPlatformVersion)\x64\dxil.dll" "$(TargetDir)dx
     <ClInclude Include="Engine\3d\ModelDraw.h" />
     <ClInclude Include="Engine\3d\ModelLoader.h" />
     <ClInclude Include="Engine\3d\SceneEnvironment.h" />
+    <ClInclude Include="Engine\3d\EffectRenderer.h" />
+    <ClInclude Include="Engine\3d\SkeletonPose.h" />
     <ClInclude Include="Engine\audio\Sound.h" />
     <ClInclude Include="Engine\base\AbstractSceneFactory.h" />
     <ClInclude Include="Engine\base\BaseScene.h" />
@@ -258,6 +268,10 @@ copy "$(WindowsSdkDir)bin\$(TargetPlatformVersion)\x64\dxil.dll" "$(TargetDir)dx
     <ClInclude Include="SceneFactory.h" />
     <ClInclude Include="SceneLighting.h" />
     <ClInclude Include="StageCollision.h" />
+    <ClInclude Include="SkinWeightCleaner.h" />
+    <ClInclude Include="Boss.h" />
+    <ClInclude Include="CinematicDirector.h" />
+    <ClInclude Include="PlayerSkillEffects.h" />
     <ClInclude Include="TitleScene.h" />
   </ItemGroup>
   <ItemGroup>
@@ -268,6 +282,7 @@ copy "$(WindowsSdkDir)bin\$(TargetPlatformVersion)\x64\dxil.dll" "$(TargetDir)dx
   <ItemGroup>
     <None Include="Engine\shaders\Environment.hlsli" />
     <None Include="Engine\shaders\Splash.hlsli" />
+    <None Include="Engine\shaders\Effect.hlsli" />
     <None Include="Engine\shaders\Object3D.hlsli">
       <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='Development|x64'">true</ExcludedFromBuild>
       <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">true</ExcludedFromBuild>
@@ -353,7 +368,22 @@ copy "$(WindowsSdkDir)bin\$(TargetPlatformVersion)\x64\dxil.dll" "$(TargetDir)dx
       <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='Release|x64'">true</ExcludedFromBuild>
       <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='Development|x64'">true</ExcludedFromBuild>
     </FxCompile>
+    <FxCompile Include="Engine\shaders\ScreenEffect.PS.hlsl">
+      <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">true</ExcludedFromBuild>
+      <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='Release|x64'">true</ExcludedFromBuild>
+      <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='Development|x64'">true</ExcludedFromBuild>
+    </FxCompile>
+    <FxCompile Include="Engine\shaders\Effect.PS.hlsl">
+      <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">true</ExcludedFromBuild>
+      <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='Release|x64'">true</ExcludedFromBuild>
+      <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='Development|x64'">true</ExcludedFromBuild>
+    </FxCompile>
     <FxCompile Include="Engine\shaders\Splash.VS.hlsl">
+      <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">true</ExcludedFromBuild>
+      <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='Release|x64'">true</ExcludedFromBuild>
+      <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='Development|x64'">true</ExcludedFromBuild>
+    </FxCompile>
+    <FxCompile Include="Engine\shaders\Effect.VS.hlsl">
       <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">true</ExcludedFromBuild>
       <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='Release|x64'">true</ExcludedFromBuild>
       <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='Development|x64'">true</ExcludedFromBuild>

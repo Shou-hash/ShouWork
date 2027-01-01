@@ -114,6 +114,13 @@ void PalaceStage::Initialize(const std::string& palaceDir) {
 }
 
 void PalaceStage::RebuildCollision() {
+	const auto& before = collisionTransform_;
+	if (placementVersion_ > 0) {
+		placementChange_ = Multiply(
+			Inverse(MakeAffineMatrix(before.scale, before.rotate, before.translate)),
+			MakeAffineMatrix(transform_.scale, transform_.rotate, transform_.translate));
+	}
+	++placementVersion_;
 	collisionTransform_ = transform_;
 	previousTransform_ = transform_;
 	if (!palaceStatic_) { return; }
@@ -127,7 +134,12 @@ void PalaceStage::RebuildCollision() {
 		transform_.translate.x,
 		transform_.translate.y + 400.0f * transform_.scale.y,
 		transform_.translate.z }, 1000.0f * std::max({ transform_.scale.x, transform_.scale.y, transform_.scale.z }));
+	environment->SetWorldScale(GetSizeRatio());
 	environment->SetWaterLevel(transform_.translate.y - 10.0f * transform_.scale.y);
+}
+
+Vector3 PalaceStage::CarryToNewPlacement(const Vector3& position) const {
+	return ::Transform(position, placementChange_);
 }
 
 void PalaceStage::GrowFoliageIfHidden() {

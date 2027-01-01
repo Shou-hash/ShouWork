@@ -27,7 +27,10 @@ aliases:
 | [[SrvManager]] | SRVヒープの一括管理(最大2048枠・空きインデックス再利用キュー。テクスチャ・Particle・ImGui・SceneオフスクリーンRT・PostProcess・白テクスチャ) ✏️ |
 | [[PostProcessManager]] | ポストプロセス管理(Singleton)。4パス構成(Bloom抽出/H-Blur/V-Blur/合成)・ACESトーンマッピング・ビネット・色収差・ラジアルブラー・カラーグレーディング・プリセット4種(Default/Cyberpunk/Cinematic/Retro)・ImGui制御 |
 | [[DebugDraw]] | デバッグライン描画(Singleton)。最大16384本の`Line`/`Grid`/`Axis`/`Box`/`AABB`/`Sphere`/`Ray`を蓄積し`Render`で一括描画(独自RS・`DebugLine`シェーダー・復帰RS指定可)(※現在は `Render` 未呼び出し) |
-| [[SceneEnvironment]] | シーンの光と空気(Singleton)。影・空と森の背景・霧と光の筋・水面の波紋・水しぶき・視界を塞ぐ葉の消去 🆕 |
+| [[SceneEnvironment]] | シーンの光と空気(Singleton)。影・空と森の背景・霧と光の筋・水面の波紋・水しぶき・視界を塞ぐ葉の消去・砂漠化と砂嵐 🆕 |
+| [[EffectRenderer]] | 水柱・火花・砂煙・エネルギー弾など、粒の動きと形をシェーダーだけで計算するエフェクト(Singleton) 🆕 |
+| [[ScreenEffect]] | 照準マーク・黒帯・速度線・命中の光など、画面に重ねる演出をシェーダーだけで描く(Singleton) 🆕 |
+| [[SkeletonPose]] | 骨アニメーションの姿勢の計算・補間・SkinningBuffer への書き込み([[Player]] と [[Boss]] が共用) 🆕 |
 
 ### アプリ層（GameScene と責務分離クラス群）
 | ノート                      | 役割                                                                                              |
@@ -37,8 +40,11 @@ aliases:
 | [[PalaceStage]]          | `ForestCanal_Palace_v2` 静的本体・植物5モデル・水面時間(`M_Water`自動検出)・[[FoliageGrowController]]管理・木ターゲット座標収集・当たり判定の所有 🆕 |
 | [[FoliageGrowController]] | 植物5モデルの成長・格納アニメーション(`useSkinning == 2` の頂点シェーダー方式・役割別の生え方・進行度と描画状態の管理) 🆕 |
 | [[StageCollision]] | 宮殿と木の三角形から作る当たり判定。床の高さ・壁滑り・移動範囲の制限・レイ判定 🆕 |
-| [[Player]] | プレイヤーの移動・ジャンプ・Skill1(種まき)/Skill2(つる移動)・木掴まり・建物との当たり判定・水面の接触通知・8種GLBアニメのクロスフェード 🆕 |
-| [[GameCameraController]] | `Camera`/`DebugCamera`の3モード切替(`Locked`/`Debug`/`PlayerFollow`)・オービット追従・建物と木の手前で止まる距離の自動調整・宮殿フォーカス・カメラImGui 🆕      |
+| [[Player]] | プレイヤーの移動・ジャンプ・Skill1(種まき)/Skill2(つる移動)・木掴まり・建物との当たり判定・水面の接触通知・HPと突進攻撃・8種GLBアニメのクロスフェード 🆕 |
+| [[Boss]] | 運河のボス。覚醒前(全身)と覚醒後(上半身)の2形態・15種の動作・攻撃判定・砂漠化と砂嵐・毛束の重みの補正 🆕 |
+| [[CinematicDirector]] | 演出の進行役。ボスの大技・登場・覚醒・決着のカメラ、演出中の無敵、命中のスロー 🆕 |
+| [[PlayerSkillEffects]] | プレイヤーの技(Skill1・Skill2・突進)の粒・光・水面への影響 🆕 |
+| [[GameCameraController]] | `Camera`/`DebugCamera`の3モード切替(`Locked`/`Debug`/`PlayerFollow`)・オービット追従・建物と木の手前で止まる距離の自動調整・ボス戦の広い視野と揺れ・演出カメラ・照準の吸い付き・宮殿フォーカス・カメラImGui 🆕      |
 | [[SceneLighting]]        | 平行光源(`DirectionalLight`)とデフォルト用1×1白テクスチャ(SRV確保・解放含む)の管理 🆕                                      |
 | [[ExtraModelManager]]    | ContentBrowserからD&D追加された任意モデル(`.obj`/`.gltf`/`.glb`)の追加・削除・アニメ/UV/WVP更新・描画・Inspector 🆕         |
 | [[GameSceneEditorUI]]    | Unity風ドッキングパネル(`Toolbar`/`Hierarchy`/`Inspector`/`ContentBrowser`/`Console`)描画と選択対象管理 🆕        |

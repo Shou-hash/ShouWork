@@ -6,6 +6,8 @@
 
 class PalaceStage;
 class Player;
+class Boss;
+class CinematicDirector;
 class GameCameraController;
 class SceneLighting;
 class ExtraModelManager;
@@ -15,6 +17,7 @@ enum class GameInspectorTarget {
 	PalaceStatic,
 	Foliage,
 	PlayerV2,
+	Boss,
 	ExtraModel,
 	Camera,
 	DirectionalLight,
@@ -29,6 +32,8 @@ public:
 	struct EditorContext {
 		PalaceStage& palace;
 		Player& player;
+		Boss& boss;
+		CinematicDirector& director;
 		GameCameraController& camera;
 		SceneLighting& lighting;
 		ExtraModelManager& extraModels;

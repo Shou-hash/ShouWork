@@ -1,5 +1,7 @@
 #define NOMINMAX
 #include "GameSceneEditorUI.h"
+#include "Boss.h"
+#include "CinematicDirector.h"
 #include "ExtraModelManager.h"
 #include "GameCameraController.h"
 #include "PalaceStage.h"
@@ -109,6 +111,9 @@ void GameSceneEditorUI::DrawHierarchyPanel(const EditorContext& ctx) {
 			selectedTarget_ = GameInspectorTarget::PlayerV2;
 			selectedMeshIndex_ = 0;
 		}
+		if (ImGui::Selectable("Boss (GLB)", selectedTarget_ == GameInspectorTarget::Boss)) {
+			selectedTarget_ = GameInspectorTarget::Boss;
+		}
 	}
 
 	if (ImGui::CollapsingHeader("Camera / Lights / System", ImGuiTreeNodeFlags_DefaultOpen)) {
@@ -205,6 +210,11 @@ void GameSceneEditorUI::DrawInspectorPanel(const EditorContext& ctx) {
 
 	case GameInspectorTarget::PlayerV2:
 		ctx.player.DrawImGui();
+		break;
+
+	case GameInspectorTarget::Boss:
+		ctx.boss.DrawImGui();
+		ctx.director.DrawImGui();
 		break;
 
 	case GameInspectorTarget::ExtraModel:

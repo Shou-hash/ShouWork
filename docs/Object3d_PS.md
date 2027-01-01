@@ -10,7 +10,7 @@ file: Engine/shaders/Object3D.PS.hlsl
 ## リソース
 | 名前 | レジスタ | 内容 |
 |---|---|---|
-| `gMaterial` | b0 | `color` / `enableLighting` / `waterTime` / `translucency` / `uvTransform` / `shininess` |
+| `gMaterial` | b0 | `color` / `enableLighting` / `waterTime` / `translucency` / `surfaceType` / `uvTransform` / `shininess` / `glow` / `flash` / `dissolve` |
 | `gDirectionalLight` | b1 | `color` / `direction` / `intensity` |
 | `gCamera` | b2 | `worldPosition`（鏡面反射の視線ベクトル計算用） |
 | `gPointLight` | b3 | `color` / `position` / `intensity` / `radius` / `decay` |
@@ -64,6 +64,18 @@ flowchart TD
 3. **葉の透過**: `translucency` に応じて、裏から当たる光を黄緑がかった色で足す
 
 両面描画の裏側では `SV_IsFrontFace` で法線を反転する。無効なシーン（[[TitleScene]]）は従来の計算のまま。
+
+## ボス戦の表現
+| 項目 | 内容 |
+|---|---|
+| `surfaceType = 0`（地形・建物） | 砂漠の範囲では、上を向いた面に砂が積もる。水面は `ShadeSandSurface` で砂丘の波模様に、葉は枯れて消える |
+| `surfaceType = 1`（キャラクター） | 砂に覆われない |
+| `glow` | テクスチャの赤・橙の部分（目・縫い目）だけを光らせる（`GlowMask`） |
+| `flash` / `dissolve` | 攻撃を受けた瞬間の白い光 / 縁を燃やしながら溶かす |
+| 大きな波 | `ComputeLargeWaves` が衝撃波・渦・手足の周りの泡・突進の航跡を水面に加える |
+| 命の波 | `LifeWaveLight` が Skill1 の光の帯・葉脈・花を加える。葉は元の色のまま明るくする |
+
+砂漠の範囲や光の計算は `Environment.hlsli` にあり、値は [[SceneEnvironment]] が渡す。
 
 ## スポットライト計算 (`enableLighting == 4`)
 1. **有効判定**: `intensity > 0.0f` のライトのみ計算する。

@@ -57,7 +57,7 @@ Finalize();
 5. [[ImGuiManager]] (`USE_IMGUI` 未定義のビルドでは中身が空)
 6. DXC (`dxcUtils_` / `dxcCompiler_` / `dxcIncludeHandler_`)
 7. `CreateRootSignature()` (**計11スロット** → 下記テーブル / [[RootSignatureとCBV対応表]])
-8. `Engine/Shaders/Object3D.VS.hlsl` (`vs_6_0`) / `Engine/Shaders/Object3D.PS.hlsl` (`ps_6_0`) を `CompileShader` → [[BlendManager]]`::Initialize(..., kSceneColorFormat, DXGI_FORMAT_D24_UNORM_S8_UINT)` → [[SceneEnvironment]]`::Initialize`
+8. `Engine/Shaders/Object3D.VS.hlsl` (`vs_6_0`) / `Engine/Shaders/Object3D.PS.hlsl` (`ps_6_0`) を `CompileShader` → [[BlendManager]]`::Initialize(..., kSceneColorFormat, DXGI_FORMAT_D24_UNORM_S8_UINT)` → [[SceneEnvironment]]`::Initialize` → [[EffectRenderer]]`::Initialize` → [[ScreenEffect]]`::Initialize`
 9. `Time::Initialize()`
 10. [[PostProcessManager]]`::Initialize(dxCommon_, srvManager_, dxcUtils_, dxcCompiler_, dxcIncludeHandler_)` → `dxCommon_->SetSceneDisplaySrvHandle(PostProcessManager::GetInstance()->GetOutputSrvHandle())`
 11. [[DebugDraw]]`::Initialize(dxCommon_, dxcUtils_, dxcCompiler_, dxcIncludeHandler_)`
@@ -89,7 +89,7 @@ StaticSampler は `s0` / Pixel（`MIN_MAG_MIP_LINEAR` / `WRAP` / `COMPARISON_FUN
 4. `imguiManager_->Begin()` → `if (input_) input_->Update()` → `if (gamePad_) gamePad_->Update()` → `SceneManager::GetInstance()->Update()` → `imguiManager_->End()`
 
 ## Framework::Finalize
-`BlendManager::Finalize` → **`if (dxCommon_) dxCommon_->WaitForGPU()`** → `SceneManager::Finalize` → `ModelLoader::Finalize` → `LightManger::Finalize` → `SceneEnvironment::Finalize` → `PostProcessManager::Finalize` → `DebugDraw::Finalize` → `sceneFactory_.reset()` → `imguiManager_->Finalize` → `TextureManager::Finalize` → `if (dxCommon_) dxCommon_->Finalize` → `winApp_->Finalize` → `gamePad_.reset()` → `input_.reset()` → `sound_ = nullptr` → `CoUninitialize`
+`BlendManager::Finalize` → **`if (dxCommon_) dxCommon_->WaitForGPU()`** → `SceneManager::Finalize` → `ModelLoader::Finalize` → `LightManger::Finalize` → `ScreenEffect::Finalize` → `EffectRenderer::Finalize` → `SceneEnvironment::Finalize` → `PostProcessManager::Finalize` → `DebugDraw::Finalize` → `sceneFactory_.reset()` → `imguiManager_->Finalize` → `TextureManager::Finalize` → `if (dxCommon_) dxCommon_->Finalize` → `winApp_->Finalize` → `gamePad_.reset()` → `input_.reset()` → `sound_ = nullptr` → `CoUninitialize`
 
 > [!warning] 終了順・未呼び出し・リサイズ伝搬
 > - **`BlendManager::Finalize()` が `dxCommon_->WaitForGPU()` より前に呼ばれている**。GPU が PSO を参照中の破棄を避けるなら `WaitForGPU()` を先頭へ移動する方が安全。

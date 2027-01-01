@@ -26,7 +26,20 @@ enum class PlayerAnimState : size_t {
 enum class PlayerViewHint {
 	ThirdPerson,     // 通常の三人称
 	TreeFirstPerson, // 木に掴まっている間の一人称
+	PlantSeeds,      // Skill1: 種を植えて森が芽吹く様子を回り込んで見せる
+	Grapple,         // Skill2: 枝を伸ばして木へ飛ぶ間の追いかける視点
 	DashSide         // 木からの突進中（着地まで）の横視点
+};
+
+// 技の進み具合。演出（粒・光・カメラ）はこれを見て出す
+enum class PlayerSkillPhase {
+	None,
+	PlantSeeds, // Skill1: 種を植える
+	ExtendVine, // Skill2: 枝を木へ伸ばす
+	PullToTree, // Skill2: 木へ飛ぶ
+	Cling,      // Skill2: 木に掴まって狙う
+	Dash,       // Skill2突進: 直進
+	DashFall    // Skill2突進: 直進後の落下
 };
 
 class Player {
@@ -54,7 +67,26 @@ public:
 	void TriggerTreeClingTest();
 	void TriggerVictory();
 	void TriggerDefeat();
-	void ResetToIdle();
+	void ResetToIdle(); // HP も全回復する
+
+	// 敵との戦い
+	float GetHp() const { return hp_; }
+	static constexpr float kMaxHp = 100.0f;
+	bool IsDefeated() const { return hp_ <= 0.0f; }
+	// 突進中で、体当たりの判定があるとき true
+	bool IsDashing() const { return grapplePhase_ == GrapplePhase::CameraDash && grapplePhaseTime_ < dashDurationNow_; }
+	bool IsInvincible() const { return invincibleTime_ > 0.0f || protectTime_ > 0.0f || IsDashing() || IsDefeated(); }
+	// 演出の間の無敵。点滅はせず、風や敵の体にも押されない。毎フレーム呼んでいる間続く
+	void Protect(float duration) { if (duration > protectTime_) { protectTime_ = duration; } }
+	bool IsProtected() const { return protectTime_ > 0.0f; }
+	bool IsGrounded() const { return isGrounded_; }
+	bool IsOverWater() const { return isFloorWater_; } // 真下の床が水面
+	// 攻撃を受ける。無敵中なら何も起きず false を返す
+	bool TakeDamage(float damage, const Vector3& knockbackVelocity);
+	// 突進が敵に当たったときの跳ね返り
+	void BounceBack(const Vector3& velocity);
+	// 風や敵の体に押される（壁や床との当たり判定は保つ）
+	void Push(const Vector3& delta);
 
 	// Skill1 発動タイミング（種植え完了瞬間）のコールバック
 	void SetOnPlantSeedsCallback(std::function<void(const Vector3&)> cb) {
@@ -68,6 +100,10 @@ public:
 
 	// 建物との当たり判定を設定し、今いる場所の床へ足を合わせる（nullptr なら高さ一定の平面として動く）
 	void SetStageCollision(const StageCollision* stage);
+	// 木の幹の当たり判定。掴まるときに足を幹の表面へ合わせる
+	void SetTreeCollision(const StageCollision* trees) { trees_ = trees; }
+	// 宮殿の大きさ（既定の縮尺の何倍か）と基準の高さ。移動・跳躍・段差・Skill2 の届く距離と高さが追従する
+	void SetStageScale(float scale, float baseY);
 
 	// Transform 取得・設定
 	struct Transform& GetTransform() { return transform_; }
@@ -82,6 +118,18 @@ public:
 	PlayerViewHint GetViewHint() const;
 	Vector3 GetFacePosition() const;    // 顔の中心（ワールド座標）
 	float GetTreeOutwardYaw() const;    // 掴まっている木から離れる向き
+	PlayerSkillPhase GetSkillPhase() const;
+	float GetSkillProgress() const;     // 今の段階の進み具合 (0〜1)
+	// カメラで見せる技の最中（木に掴まって狙っている間は含まない）。この間はボスが止まる
+	bool IsInSkillScene() const;
+	float GetSkill1TriggerRatio() const { return skill1TriggerRatio_; }
+	Vector3 GetVinePosition() const;    // 伸ばす枝の付け根（ワールド座標）
+	Vector3 GetGrappleTarget() const { return grappleTargetPos_; }
+	Vector3 GetVelocity() const { return velocity_; }
+	Vector3 GetDashDirection() const { return dashDir_; }
+	// 狙いが定まっている部位。次の突進はカメラの向きではなくここへ飛ぶ（nullptr なら狙いなし）
+	void SetDashTarget(const Vector3* target);
+	float GetDashReach() const { return dashSpeed_ * speedScale_ * dashDuration_ * speedScale_ * kDashStretch; }
 	// Skill2 の発動から木に掴まり、突進して着地するまで true
 	bool IsUsingTreeSkill() const {
 		return state_ == PlayerAnimState::Skill2_VineGrapple || state_ == PlayerAnimState::TreeClingIdle;
@@ -129,6 +177,7 @@ private:
 	// ステージとの当たり判定
 	float GetFeetY() const { return isGrounded_ ? groundY_ : transform_.translate.y - currentHoverOffset_; }
 	void MoveWithCollision(const Vector3& delta, float dt);
+	Vector3 JointToWorld(int32_t joint, float alongBone) const;
 	void UpdateFloor(float fromFeetY);
 	void UpdateWaterContact(float dt);
 	void CancelGrapple();
@@ -137,9 +186,12 @@ private:
 	void EvaluateClipPose(PlayerAnimState state, float time, std::vector<QuaternionTransform>& outPose) const;
 	void UpdateSkeletonBlend(float dt);
 	void ApplyProceduralBoneOverrides(std::vector<QuaternionTransform>& pose) const;
-	void UploadPoseToSkinningBuffer(const std::vector<QuaternionTransform>& pose);
 
+	// 掴まれる一番良い木を選び、幹の表面の掴まる位置を返す
 	bool FindBestTreeTarget(const std::vector<Vector3>& treeTargets, Vector3& outTarget) const;
+	// 柵や壁に引っかからずに飛び移れる高さを、低い方から探す
+	bool FindClingPoint(const Vector3& tree, const Vector3& direction, Vector3& outPoint) const;
+	bool IsGrapplePathClear(const Vector3& end) const;
 
 	std::shared_ptr<Model> baseModel_;
 	std::array<AnimClipEntry, static_cast<size_t>(PlayerAnimState::Count)> clips_{};
@@ -154,11 +206,21 @@ private:
 	float groundY_ = 0.0f;       // 真下の床の高さ
 	float groundVisualY_ = 0.0f; // 段差でガクつかないようにならした表示用の高さ
 	bool isGrounded_ = true;
+	float hp_ = kMaxHp;
+	float invincibleTime_ = 0.0f; // 攻撃を受けた直後の無敵時間
+	float protectTime_ = 0.0f;    // 演出の間の無敵時間
+	float hitFlash_ = 0.0f;
 	float facingYaw_ = 0.0f;
 	float modelYawOffset_ = 0.0f; // モデルが後ろ向きに読み込まれる場合は PI (3.14159f) に調整
 
 	// ステージとの当たり判定
 	const StageCollision* stage_ = nullptr;
+	const StageCollision* trees_ = nullptr;
+	// 下の距離・速さの値は宮殿の既定の縮尺での値。長さには stageScale_、速さには speedScale_ を掛けて使う。
+	// 重力は変えないので、速さを長さの平方根に比例させると、どの大きさでも同じ段差・同じ距離を越えられる
+	float stageScale_ = 1.0f;
+	float speedScale_ = 1.0f;
+	float stageBaseY_ = 0.0f;
 	float bodyRadius_ = 0.28f;
 	float bodyHeight_ = 1.05f;
 	float stepHeight_ = 0.45f; // これ以下の段差は歩いて上り下りできる
@@ -223,6 +285,10 @@ private:
 	float playAreaTop_ = 12.0f; // 足元がこれより上へは行けない（屋根に登って外へ出るのを防ぐ）
 	float dashSpeed_ = 16.0f;
 	float dashDuration_ = 0.85f;   // 直進する時間（この後は重力で落下）
+	float dashDurationNow_ = 0.85f; // 今の突進の直進時間。狙った部位が遠ければ延ばす
+	static constexpr float kDashStretch = 1.8f; // 狙いが定まっているときに延ばせる倍率
+	bool hasDashTarget_ = false;
+	Vector3 dashTarget_ = { 0.0f, 0.0f, 0.0f };
 	float dashRampTime_ = 0.15f;   // 最高速に達するまでの時間
 	Vector3 grappleBodyRotOffset_ = { 0.22f, 0.0f, 0.0f }; // 突進時の体傾き(pitch, yaw, roll)
 

@@ -82,6 +82,18 @@
 		<ClCompile Include="StageCollision.cpp">
 			<Filter>ソースコード</Filter>
 		</ClCompile>
+		<ClCompile Include="SkinWeightCleaner.cpp">
+			<Filter>ソースコード</Filter>
+		</ClCompile>
+		<ClCompile Include="Boss.cpp">
+			<Filter>ソースコード</Filter>
+		</ClCompile>
+		<ClCompile Include="CinematicDirector.cpp">
+			<Filter>ソースコード</Filter>
+		</ClCompile>
+		<ClCompile Include="PlayerSkillEffects.cpp">
+			<Filter>ソースコード</Filter>
+		</ClCompile>
 		<ClCompile Include="ExtraModelManager.cpp">
 			<Filter>ソースコード</Filter>
 		</ClCompile>
@@ -93,6 +105,9 @@
 		</ClCompile>
 		<!-- エンジン層 (.cpp) -->
 		<ClCompile Include="Engine\2d\ImGuiManager.cpp">
+			<Filter>Engine\2d</Filter>
+		</ClCompile>
+		<ClCompile Include="Engine\2d\ScreenEffect.cpp">
 			<Filter>Engine\2d</Filter>
 		</ClCompile>
 		<ClCompile Include="Engine\2d\TextureManager.cpp">
@@ -117,6 +132,12 @@
 			<Filter>Engine\3d</Filter>
 		</ClCompile>
 		<ClCompile Include="Engine\3d\SceneEnvironment.cpp">
+			<Filter>Engine\3d</Filter>
+		</ClCompile>
+		<ClCompile Include="Engine\3d\EffectRenderer.cpp">
+			<Filter>Engine\3d</Filter>
+		</ClCompile>
+		<ClCompile Include="Engine\3d\SkeletonPose.cpp">
 			<Filter>Engine\3d</Filter>
 		</ClCompile>
 		<ClCompile Include="Engine\3d\LightManger.cpp">
@@ -212,6 +233,18 @@
 		<ClInclude Include="StageCollision.h">
 			<Filter>ヘッダーコード</Filter>
 		</ClInclude>
+		<ClInclude Include="SkinWeightCleaner.h">
+			<Filter>ヘッダーコード</Filter>
+		</ClInclude>
+		<ClInclude Include="Boss.h">
+			<Filter>ヘッダーコード</Filter>
+		</ClInclude>
+		<ClInclude Include="CinematicDirector.h">
+			<Filter>ヘッダーコード</Filter>
+		</ClInclude>
+		<ClInclude Include="PlayerSkillEffects.h">
+			<Filter>ヘッダーコード</Filter>
+		</ClInclude>
 		<ClInclude Include="ExtraModelManager.h">
 			<Filter>ヘッダーコード</Filter>
 		</ClInclude>
@@ -241,6 +274,9 @@
 		<ClInclude Include="Engine\2d\ImGuiManager.h">
 			<Filter>Engine\2d</Filter>
 		</ClInclude>
+		<ClInclude Include="Engine\2d\ScreenEffect.h">
+			<Filter>Engine\2d</Filter>
+		</ClInclude>
 		<ClInclude Include="Engine\2d\TextureManager.h">
 			<Filter>Engine\2d</Filter>
 		</ClInclude>
@@ -263,6 +299,12 @@
 			<Filter>Engine\3d</Filter>
 		</ClInclude>
 		<ClInclude Include="Engine\3d\SceneEnvironment.h">
+			<Filter>Engine\3d</Filter>
+		</ClInclude>
+		<ClInclude Include="Engine\3d\EffectRenderer.h">
+			<Filter>Engine\3d</Filter>
+		</ClInclude>
+		<ClInclude Include="Engine\3d\SkeletonPose.h">
 			<Filter>Engine\3d</Filter>
 		</ClInclude>
 		<ClInclude Include="Engine\3d\LightManger.h">
@@ -354,7 +396,16 @@
 		<FxCompile Include="Engine\shaders\Splash.PS.hlsl">
 			<Filter>Engine\shaders</Filter>
 		</FxCompile>
+		<FxCompile Include="Engine\shaders\Effect.PS.hlsl">
+			<Filter>Engine\shaders</Filter>
+		</FxCompile>
+		<FxCompile Include="Engine\shaders\ScreenEffect.PS.hlsl">
+			<Filter>Engine\shaders</Filter>
+		</FxCompile>
 		<FxCompile Include="Engine\shaders\Splash.VS.hlsl">
+			<Filter>Engine\shaders</Filter>
+		</FxCompile>
+		<FxCompile Include="Engine\shaders\Effect.VS.hlsl">
 			<Filter>Engine\shaders</Filter>
 		</FxCompile>
 		<FxCompile Include="Engine\shaders\Object3D.VS.hlsl">
@@ -396,6 +447,9 @@
 			<Filter>Engine\shaders</Filter>
 		</None>
 		<None Include="Engine\shaders\Splash.hlsli">
+			<Filter>Engine\shaders</Filter>
+		</None>
+		<None Include="Engine\shaders\Effect.hlsli">
 			<Filter>Engine\shaders</Filter>
 		</None>
 		<None Include="Engine\shaders\Particle.hlsli">

@@ -11,9 +11,9 @@ tags: [shader, rootsignature, cbv]
 ## 共通ルートシグネチャ（11スロット / `ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT`）
 | Index | 種別 | 可視性 | レジスタ | HLSL | C++側 |
 |---|---|---|---|---|---|
-| 0 | CBV | PIXEL | `b0` | `gMaterial` | `inst.materialResource` 等 |
+| 0 | CBV | PIXEL | `b0` | `gMaterial`（[[ScreenEffect]] では `gScreen`） | `inst.materialResource` 等 |
 | 1 | CBV | PIXEL | `b1` | `gDirectionalLight` | `LightManger::Bind()`（外部登録があれば優先） |
-| 2 | CBV | VERTEX | `b0` | `gTransformationMatrix` | `inst.wvpResource` 等 |
+| 2 | CBV | VERTEX | `b0` | `gTransformationMatrix`（[[EffectRenderer]] では `gEffect`） | `inst.wvpResource` 等 |
 | 3 | DescriptorTable (SRV×1) | PIXEL | `t0` | `gTexture` | テクスチャ SRV ハンドル (`BaseShaderRegister=0`, `NumDescriptors=1`, `OFFSET_APPEND`) |
 | 4 | CBV | PIXEL | `b2` | `gCamera` | `LightManger::Bind()`（`cameraResource_`） |
 | 5 | CBV | PIXEL | `b3` | `gPointLight` | `LightManger::Bind()`（外部登録があれば優先） |

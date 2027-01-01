@@ -207,6 +207,118 @@ float4 ComputeRipples(float2 worldXZ)
     return float4(grad, height, saturate(foam));
 }
 
+// ボスの攻撃などで水面を走る大きな輪の波、渦、体の周りの泡。戻り値の並びは ComputeRipples と同じ
+float4 ComputeLargeWaves(float2 worldXZ)
+{
+    float2 grad = float2(0.0f, 0.0f);
+    float height = 0.0f;
+    float foam = 0.0f;
+    float noise = EnvNoise(worldXZ * 2.6f + gEnv.time * 0.5f);
+
+    [loop]
+    for (uint i = 0; i < kMaxShockwaves; ++i)
+    {
+        float strength = gEnv.shockwaveParam[i].x;
+        if (strength <= 0.0f)
+        {
+            continue;
+        }
+        float2 toPixel = worldXZ - gEnv.shockwaves[i].xz;
+        float dist = length(toPixel);
+        float width = gEnv.shockwaveParam[i].y;
+        float x = (dist - gEnv.shockwaves[i].w) / width;
+        float crest = exp(-x * x) * strength;
+        // 輪の内側には、ちぎれた泡と小さな波が残る
+        float wake = saturate(-x * 0.35f) * exp(x * 0.35f) * strength;
+        grad += toPixel / max(dist, 1e-3f) * (-2.0f * x * crest * 0.55f + wake * cos(x * 5.0f) * 0.25f);
+        height += crest * 0.5f;
+        foam += crest * 0.9f + wake * smoothstep(0.45f, 0.75f, noise) * 0.8f;
+    }
+
+    // 渦: 中心へ傾き、らせん状に泡の筋が走る
+    if (gEnv.whirlpool.w > 0.01f)
+    {
+        float2 rel = worldXZ - gEnv.whirlpool.xy;
+        float dist = length(rel);
+        float inside = saturate(1.0f - dist / max(gEnv.whirlpool.z, 0.1f)) * gEnv.whirlpool.w;
+        float2 dir = rel / max(dist, 1e-3f);
+        float spiral = sin(atan2(rel.y, rel.x) * 3.0f + log(dist + 0.3f) * 7.0f + gEnv.time * 6.0f);
+        grad += dir * inside * 1.1f + float2(-dir.y, dir.x) * (spiral * inside * 0.7f);
+        foam += inside * smoothstep(0.35f, 0.95f, spiral * 0.5f + noise * 0.6f);
+    }
+
+    // 水に浸かった体や手の周りで揺れる泡の縁
+    [loop]
+    for (uint k = 0; k < kMaxWaterContacts; ++k)
+    {
+        float4 contact = gEnv.waterContacts[k];
+        if (contact.w <= 0.01f)
+        {
+            continue;
+        }
+        float2 rel = worldXZ - contact.xy;
+        float dist = length(rel) + (noise - 0.5f) * contact.z * 0.35f;
+        float ring = (dist - contact.z) / (0.18f * contact.z + 0.1f);
+        float edge = exp(-ring * ring) * contact.w;
+        float pulse = sin(dist * 5.0f - gEnv.time * 3.5f) * exp(-max(dist - contact.z, 0.0f) * 0.9f) * contact.w;
+        grad += rel / max(length(rel), 1e-3f) * pulse * 0.16f;
+        foam += edge * smoothstep(0.30f, 0.70f, EnvNoise(worldXZ * 7.0f - gEnv.time * 0.4f));
+    }
+
+    // 突進の航跡: 通った線の両側へ水がめくれ、後ろほど広がる
+    if (gEnv.wakeStrength > 0.01f)
+    {
+        float2 along = gEnv.wakeSegment.zw - gEnv.wakeSegment.xy;
+        float lengthSq = max(dot(along, along), 1e-4f);
+        float t = dot(worldXZ - gEnv.wakeSegment.xy, along) / lengthSq;
+        if (t > 0.0f && t < 1.0f)
+        {
+            float2 side = float2(along.y, -along.x) / sqrt(lengthSq);
+            float offset = dot(worldXZ - gEnv.wakeSegment.xy, side) + (noise - 0.5f) * gEnv.wakeWidth * 0.5f;
+            float halfWidth = gEnv.wakeWidth * (0.30f + (1.0f - t) * 1.5f);
+            float x = (abs(offset) - halfWidth) / (gEnv.wakeWidth * 0.35f);
+            float fade = gEnv.wakeStrength * smoothstep(0.0f, 0.15f, t);
+            float ridge = exp(-x * x) * fade;
+            grad += side * sign(offset) * (-2.0f * x * ridge * 0.6f);
+            height += ridge * 0.4f;
+            foam += ridge * 0.8f + saturate(-x) * smoothstep(0.50f, 0.80f, noise) * fade * 0.6f;
+        }
+    }
+    return float4(grad, height, saturate(foam));
+}
+
+// 砂漠化した水面: 風紋のある砂がゆっくり流れる
+float3 ShadeSandSurface(float3 worldPos, float3 toEye, float3 lightDir, float sunShadow, float4 waves)
+{
+    float2 xz = worldPos.xz;
+    float2 drift = float2(0.10f, 0.16f) * gEnv.time;
+    float2 grad = float2(0.0f, 0.0f);
+    float height = 0.0f;
+    AddWaveOctave(xz, 1.0f, 0.35f, 0.55f, 0.94f, 0.34f, drift * 0.35f, height, grad);
+    // 風紋: 曲がりくねった細い筋
+    float bend = EnvNoise(xz * 0.55f + drift * 0.5f) * 5.0f;
+    float ripplePhase = xz.y * 8.5f + xz.x * 2.0f + bend - gEnv.time * 0.5f;
+    grad += float2(0.24f, 1.0f) * cos(ripplePhase) * 0.20f;
+    grad += waves.xy * 0.9f;
+    float3 n = normalize(float3(-grad.x, 1.0f, -grad.y));
+
+    float3 albedo = SandAlbedo(xz + drift) * (0.86f + 0.14f * sin(ripplePhase));
+    float3 color = albedo * lerp(gEnv.ambientGround, gEnv.ambientSky, n.y * 0.5f + 0.5f);
+    color += albedo * gEnv.sunColor * (saturate(dot(n, -lightDir)) * sunShadow);
+    // 砂粒のきらめき
+    float glitter = step(0.985f, WaterHash21(floor(xz * 90.0f))) * pow(saturate(dot(n, normalize(toEye - lightDir))), 12.0f);
+    color += gEnv.sunColor * (glitter * sunShadow * 0.8f);
+    color += albedo * EffectLighting(worldPos, n);
+    return lerp(color, albedo * (gEnv.ambientSky * 1.6f + gEnv.sunColor * 0.5f * sunShadow), waves.w * 0.6f);
+}
+
+// キャラクターの縫い目・目・赤い布だけを取り出す割合
+float GlowMask(float3 albedo)
+{
+    // 黄色い帯は元が明るく白く飛びやすいので弱める
+    return smoothstep(0.10f, 0.32f, albedo.r - albedo.b) * saturate(albedo.r * 1.6f) * (1.0f - 0.75f * saturate(albedo.g * 2.0f));
+}
+
 // 葉を残す割合 (0: 消す 〜 1: 残す)。掴まっている木の周りと、カメラからプレイヤーまでの視界を空ける
 float ComputeLeafVisibility(float3 worldPos)
 {
@@ -247,6 +359,28 @@ PixelShaderOutput main(VertexShaderOutput input, bool isFrontFace : SV_IsFrontFa
     {
         float threshold = frac(52.9829189f * frac(dot(input.position.xy, float2(0.06711056f, 0.00583715f))));
         clip(ComputeLeafVisibility(input.worldPosition) - threshold - 0.001f);
+    }
+
+    // 砂漠化: 葉は茶色く枯れてから崩れて消え、建物には砂が積もる
+    float desert = 0.0f;
+    if (gEnv.enabled > 0.5f && gEnv.desertRadius > 0.0f && gMaterial.surfaceType < 0.5f)
+    {
+        desert = DesertMask(input.worldPosition);
+        if (gMaterial.translucency > 0.0f && desert > 0.0f)
+        {
+            clip(WitherClip(input.worldPosition, desert));
+            float luminance = dot(textureColor.rgb, float3(0.3f, 0.6f, 0.1f));
+            textureColor.rgb = lerp(textureColor.rgb, float3(0.95f, 0.55f, 0.22f) * (luminance * 1.3f + 0.04f), smoothstep(0.0f, 0.35f, desert));
+        }
+    }
+
+    // 燃え尽きるように消える（ボスの消滅）
+    float burnEdge = 0.0f;
+    if (gMaterial.dissolve > 0.0f)
+    {
+        float remain = BurnRemain(input.texcoord, input.worldPosition, gMaterial.dissolve);
+        clip(remain);
+        burnEdge = saturate(1.0f - remain / 0.09f);
     }
 
     if (gMaterial.enableLighting == 0)
@@ -307,6 +441,12 @@ PixelShaderOutput main(VertexShaderOutput input, bool isFrontFace : SV_IsFrontFa
         {
             // 環境光（空と地面の色）＋ 影付きの太陽光
             float3 n = isFrontFace ? normal : -normal;
+            if (desert > 0.0f && gMaterial.translucency <= 0.0f)
+            {
+                float pile = smoothstep(0.30f, 0.75f, n.y + (EnvNoise(input.worldPosition.xz * 1.9f) - 0.5f) * 0.7f);
+                float dust = 0.30f + 0.25f * EnvNoise(float2(input.worldPosition.x + input.worldPosition.z, input.worldPosition.y * 0.35f) * 1.4f);
+                baseColor = lerp(baseColor, SandAlbedo(input.worldPosition.xz), desert * max(pile, dust));
+            }
             float shadow = SampleShadowSoft(input.worldPosition, n);
             float NdotL = dot(n, -lightDir);
             float3 ambient = lerp(gEnv.ambientGround, gEnv.ambientSky, n.y * 0.5f + 0.5f);
@@ -323,6 +463,24 @@ PixelShaderOutput main(VertexShaderOutput input, bool isFrontFace : SV_IsFrontFa
             float specular = pow(NdotH, shininess) * 0.12f * saturate(NdotL * 4.0f);
 
             totalRgb += baseColor * ambient;
+            totalRgb += baseColor * EffectLighting(input.worldPosition, n);
+            if (gMaterial.surfaceType < 0.5f)
+            {
+                float3 life = LifeWaveLight(input.worldPosition, n);
+                // 葉は色を保ったまま明るくし、地面や壁には光の模様を描く
+                totalRgb += life * (gMaterial.translucency > 0.0f ? baseColor * 2.2f : baseColor * 0.6f + 0.42f);
+            }
+            if (gMaterial.surfaceType > 0.5f)
+            {
+                // 縫い目と目が脈打つように光る
+                float pulse = 0.75f + 0.25f * sin(gEnv.time * 5.0f + input.worldPosition.y * 1.3f);
+                totalRgb += baseColor * float3(1.3f, 0.55f, 0.42f) * (GlowMask(baseColor) * gMaterial.glow * pulse);
+                // 力が高まるほど、輪郭に赤い光がにじむ
+                float rim = pow(1.0f - saturate(dot(n, toEye)), 3.0f);
+                totalRgb += float3(0.75f, 0.10f, 0.16f) * (rim * gMaterial.glow * 0.10f);
+                totalRgb += float3(6.0f, 1.8f, 0.5f) * burnEdge;
+                totalRgb = lerp(totalRgb, float3(1.9f, 1.7f, 1.5f), gMaterial.flash * (0.35f + 0.65f * rim));
+            }
             totalRgb += gEnv.sunColor * shadow * (baseColor * saturate(NdotL) + throughColor * through + specular);
         }
         else if (gDirectionalLight.intensity > 0.0f)
@@ -417,6 +575,8 @@ PixelShaderOutput main(VertexShaderOutput input, bool isFrontFace : SV_IsFrontFa
         if (gEnv.enabled > 0.5f)
         {
             ripples = ComputeRipples(input.worldPosition.xz);
+            float4 largeWaves = ComputeLargeWaves(input.worldPosition.xz);
+            ripples = float4(ripples.xy + largeWaves.xy, ripples.z + largeWaves.z * 0.12f, saturate(ripples.w + largeWaves.w));
             waterNormal = normalize(waterNormal + float3(-ripples.x, 0.0f, -ripples.y));
             sunShadow = SampleShadowSoft(input.worldPosition, float3(0.0f, 1.0f, 0.0f));
         }
@@ -469,7 +629,24 @@ PixelShaderOutput main(VertexShaderOutput input, bool isFrontFace : SV_IsFrontFa
             totalRgb += crestLight * (max(slope, 0.0f) * 0.55f + max(ripples.z, 0.0f) * 2.5f);
             totalRgb *= 1.0f - saturate(-slope * 0.45f);
             float bubbles = smoothstep(0.35f, 0.75f, EnvNoise(input.worldPosition.xz * 22.0f + t * 0.6f));
-            totalRgb = lerp(totalRgb, crestLight * 1.3f, ripples.w * bubbles * 0.65f);
+            totalRgb = lerp(totalRgb, crestLight * 1.3f, ripples.w * lerp(bubbles, 1.0f, saturate(ripples.w * 1.4f - 0.6f)) * 0.65f);
+
+            // 攻撃の光の照り返し: 水を染める光と、光源が映り込む筋
+            totalRgb += (baseColor * 2.0f + 0.05f) * EffectLighting(input.worldPosition, waterNormal);
+            totalRgb += LifeWaveLight(input.worldPosition + float3(waterNormal.x, 0.0f, waterNormal.z) * 0.25f, float3(0.0f, 1.0f, 0.0f)) * 0.40f;
+            [loop]
+            for (uint lightIndex = 0; lightIndex < kMaxEffectLights; ++lightIndex)
+            {
+                float range = gEnv.effectLightPosition[lightIndex].w;
+                if (range <= 0.0f)
+                {
+                    continue;
+                }
+                float3 toLight = gEnv.effectLightPosition[lightIndex].xyz - input.worldPosition;
+                float lightDistance = length(toLight);
+                float mirror = saturate(dot(reflDir, toLight / max(lightDistance, 1e-3f)));
+                totalRgb += gEnv.effectLightColor[lightIndex].rgb * (pow(mirror, 48.0f) * saturate(1.0f - lightDistance / (range * 1.6f)) * 0.5f);
+            }
         }
 
         // 2. PointLight の水面反射
@@ -519,6 +696,12 @@ PixelShaderOutput main(VertexShaderOutput input, bool isFrontFace : SV_IsFrontFa
         output.color.rgb = totalRgb;
         // 正面はわずかに透過し、斜めからの反射時はしっかり不透明になる
         output.color.a = saturate(lerp(outAlpha * 0.85f, 1.0f, fresnel));
+
+        if (desert > 0.0f)
+        {
+            output.color.rgb = lerp(output.color.rgb, ShadeSandSurface(input.worldPosition, toEye, lightDir, sunShadow, ripples), desert);
+            output.color.a = lerp(output.color.a, 1.0f, desert);
+        }
     }
     else
     {

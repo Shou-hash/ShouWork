@@ -2,7 +2,9 @@
 #include "Engine/Base/SceneManager.h"
 #include "Engine/3d/DebugDraw.h"
 #include "Engine/3d/SceneEnvironment.h"
+#include "Engine/3d/EffectRenderer.h"
 #include "Engine/2d/DebugConsole.h"
+#include "Engine/2d/ScreenEffect.h"
 
 void Framework::Initialize()
 {
@@ -66,6 +68,20 @@ void Framework::Initialize()
 		dxcCompiler_.Get(),
 		dxcIncludeHandler_.Get()
 	);
+	EffectRenderer::GetInstance()->Initialize(
+		dxCommon_.get(),
+		rootSignature_.Get(),
+		dxcUtils_.Get(),
+		dxcCompiler_.Get(),
+		dxcIncludeHandler_.Get()
+	);
+	ScreenEffect::GetInstance()->Initialize(
+		dxCommon_.get(),
+		rootSignature_.Get(),
+		dxcUtils_.Get(),
+		dxcCompiler_.Get(),
+		dxcIncludeHandler_.Get()
+	);
 
 	Time::Initialize();
 
@@ -123,6 +139,8 @@ void Framework::Finalize()
 	SceneManager::GetInstance()->Finalize();
 	ModelLoader::Finalize();
 	LightManger::GetInstance()->Finalize();
+	ScreenEffect::GetInstance()->Finalize();
+	EffectRenderer::GetInstance()->Finalize();
 	SceneEnvironment::GetInstance()->Finalize();
 	PostProcessManager::GetInstance()->Finalize();
 	DebugDraw::GetInstance()->Finalize();

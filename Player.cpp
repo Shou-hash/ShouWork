@@ -4,6 +4,7 @@
 #include "Engine/Base/BaseScene.h"
 #include "Engine/2d/DebugConsole.h"
 #include "Engine/2d/ImGuiManager.h"
+#include "Engine/3d/SkeletonPose.h"
 #include <algorithm>
 #include <cctype>
 #include <cmath>
@@ -68,158 +69,6 @@ namespace {
 	float SmoothStep01(float t) {
 		float x = std::clamp(t, 0.0f, 1.0f);
 		return x * x * (3.0f - 2.0f * x);
-	}
-
-	Quaternion QuatNormalize(const Quaternion& q) {
-		float lenSq = q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w;
-		if (lenSq < 1e-12f) { return { 0.0f, 0.0f, 0.0f, 1.0f }; }
-		float inv = 1.0f / std::sqrt(lenSq);
-		return { q.x * inv, q.y * inv, q.z * inv, q.w * inv };
-	}
-
-	Quaternion QuatSlerp(const Quaternion& a, const Quaternion& b, float t) {
-		Quaternion q0 = QuatNormalize(a);
-		Quaternion q1 = QuatNormalize(b);
-		float dot = q0.x * q1.x + q0.y * q1.y + q0.z * q1.z + q0.w * q1.w;
-		if (dot < 0.0f) {
-			dot = -dot;
-			q1 = { -q1.x, -q1.y, -q1.z, -q1.w };
-		}
-		if (dot > 0.9995f) {
-			Quaternion r = {
-				q0.x + (q1.x - q0.x) * t,
-				q0.y + (q1.y - q0.y) * t,
-				q0.z + (q1.z - q0.z) * t,
-				q0.w + (q1.w - q0.w) * t
-			};
-			return QuatNormalize(r);
-		}
-		float theta = std::acos(std::clamp(dot, -1.0f, 1.0f));
-		float sinTheta = std::sin(theta);
-		float s0 = std::sin((1.0f - t) * theta) / sinTheta;
-		float s1 = std::sin(t * theta) / sinTheta;
-		return {
-			q0.x * s0 + q1.x * s1,
-			q0.y * s0 + q1.y * s1,
-			q0.z * s0 + q1.z * s1,
-			q0.w * s0 + q1.w * s1
-		};
-	}
-
-	// 行ベクトル(DirectX)準拠の QuaternionTransform -> 4x4行列 (S * R * T)
-	Matrix4x4 MakeMatrixFromQuaternionTransform(const QuaternionTransform& qt) {
-		Quaternion q = QuatNormalize(qt.rotate);
-		const float xx = q.x * q.x;
-		const float yy = q.y * q.y;
-		const float zz = q.z * q.z;
-		const float xy = q.x * q.y;
-		const float xz = q.x * q.z;
-		const float yz = q.y * q.z;
-		const float wx = q.w * q.x;
-		const float wy = q.w * q.y;
-		const float wz = q.w * q.z;
-
-		const float r00 = 1.0f - 2.0f * (yy + zz);
-		const float r01 = 2.0f * (xy + wz);
-		const float r02 = 2.0f * (xz - wy);
-
-		const float r10 = 2.0f * (xy - wz);
-		const float r11 = 1.0f - 2.0f * (xx + zz);
-		const float r12 = 2.0f * (yz + wx);
-
-		const float r20 = 2.0f * (xz + wy);
-		const float r21 = 2.0f * (yz - wx);
-		const float r22 = 1.0f - 2.0f * (xx + yy);
-
-		Matrix4x4 m{};
-		m.m[0][0] = qt.scale.x * r00;
-		m.m[0][1] = qt.scale.x * r01;
-		m.m[0][2] = qt.scale.x * r02;
-		m.m[0][3] = 0.0f;
-
-		m.m[1][0] = qt.scale.y * r10;
-		m.m[1][1] = qt.scale.y * r11;
-		m.m[1][2] = qt.scale.y * r12;
-		m.m[1][3] = 0.0f;
-
-		m.m[2][0] = qt.scale.z * r20;
-		m.m[2][1] = qt.scale.z * r21;
-		m.m[2][2] = qt.scale.z * r22;
-		m.m[2][3] = 0.0f;
-
-		m.m[3][0] = qt.translate.x;
-		m.m[3][1] = qt.translate.y;
-		m.m[3][2] = qt.translate.z;
-		m.m[3][3] = 1.0f;
-		return m;
-	}
-
-	Matrix4x4 MakeInverseTranspose3x3(const Matrix4x4& m) {
-		const double m00 = m.m[0][0], m01 = m.m[0][1], m02 = m.m[0][2];
-		const double m10 = m.m[1][0], m11 = m.m[1][1], m12 = m.m[1][2];
-		const double m20 = m.m[2][0], m21 = m.m[2][1], m22 = m.m[2][2];
-
-		const double c00 = m11 * m22 - m12 * m21;
-		const double c01 = m12 * m20 - m10 * m22;
-		const double c02 = m10 * m21 - m11 * m20;
-		const double det = m00 * c00 + m01 * c01 + m02 * c02;
-		if (std::abs(det) < 1e-24) {
-			return MakeIdentity4x4();
-		}
-		const double invDet = 1.0 / det;
-
-		Matrix4x4 r{};
-		r.m[0][0] = static_cast<float>(c00 * invDet);
-		r.m[0][1] = static_cast<float>(c01 * invDet);
-		r.m[0][2] = static_cast<float>(c02 * invDet);
-		r.m[1][0] = static_cast<float>((m21 * m02 - m22 * m01) * invDet);
-		r.m[1][1] = static_cast<float>((m22 * m00 - m20 * m02) * invDet);
-		r.m[1][2] = static_cast<float>((m20 * m01 - m21 * m00) * invDet);
-		r.m[2][0] = static_cast<float>((m01 * m12 - m02 * m11) * invDet);
-		r.m[2][1] = static_cast<float>((m02 * m10 - m00 * m12) * invDet);
-		r.m[2][2] = static_cast<float>((m00 * m11 - m01 * m10) * invDet);
-		r.m[3][3] = 1.0f;
-		return r;
-	}
-
-	bool IsZeroMatrix(const Matrix4x4& m) {
-		float sum = 0.0f;
-		for (int r = 0; r < 4; ++r) {
-			for (int c = 0; c < 4; ++c) {
-				sum += std::abs(m.m[r][c]);
-			}
-		}
-		return sum < 1e-6f;
-	}
-
-	Vector3 EvaluateVectorCurve(const AnimationCurve<Vector3>& curve, float time, const Vector3& fallback) {
-		const auto& keys = curve.keyframes;
-		if (keys.empty()) { return fallback; }
-		if (keys.size() == 1 || time <= keys.front().time) { return keys.front().value; }
-		if (time >= keys.back().time) { return keys.back().value; }
-		for (size_t i = 0; i + 1 < keys.size(); ++i) {
-			if (time >= keys[i].time && time <= keys[i + 1].time) {
-				float span = std::max(keys[i + 1].time - keys[i].time, 1e-6f);
-				float t = std::clamp((time - keys[i].time) / span, 0.0f, 1.0f);
-				return VecLerp(keys[i].value, keys[i + 1].value, t);
-			}
-		}
-		return keys.back().value;
-	}
-
-	Quaternion EvaluateQuatCurve(const AnimationCurve<Quaternion>& curve, float time, const Quaternion& fallback) {
-		const auto& keys = curve.keyframes;
-		if (keys.empty()) { return fallback; }
-		if (keys.size() == 1 || time <= keys.front().time) { return QuatNormalize(keys.front().value); }
-		if (time >= keys.back().time) { return QuatNormalize(keys.back().value); }
-		for (size_t i = 0; i + 1 < keys.size(); ++i) {
-			if (time >= keys[i].time && time <= keys[i + 1].time) {
-				float span = std::max(keys[i + 1].time - keys[i].time, 1e-6f);
-				float t = std::clamp((time - keys[i].time) / span, 0.0f, 1.0f);
-				return QuatSlerp(keys[i].value, keys[i + 1].value, t);
-			}
-		}
-		return QuatNormalize(keys.back().value);
 	}
 
 	std::string ToLowerCopy(std::string s) {
@@ -287,9 +136,13 @@ void Player::Initialize(const std::string& playerDir) {
 		currentPose_[i] = baseModel_->skeleton.joints[i].transform;
 	}
 
+	for (auto& inst : baseModel_->instances) {
+		if (inst.materialData) { inst.materialData->surfaceType = 1.0f; } // 砂漠化しても砂をかぶらない
+	}
+
 	AutoDetectVineBone();
 	EvaluateClipPose(PlayerAnimState::Idle, 0.0f, currentPose_);
-	UploadPoseToSkinningBuffer(currentPose_);
+	SkeletonPose::Apply(*baseModel_, currentPose_);
 
 	DebugConsole::LogInfo("Player initialized with 8 animation states.");
 }
@@ -358,6 +211,12 @@ void Player::SetStageCollision(const StageCollision* stage) {
 	}
 }
 
+void Player::SetStageScale(float scale, float baseY) {
+	stageScale_ = std::max(scale, 0.05f);
+	speedScale_ = std::sqrt(stageScale_);
+	stageBaseY_ = baseY;
+}
+
 void Player::MoveWithCollision(const Vector3& delta, float dt) {
 	if (!stage_ || !stage_->IsReady()) {
 		transform_.translate = VecAdd(transform_.translate, delta);
@@ -365,8 +224,8 @@ void Player::MoveWithCollision(const Vector3& delta, float dt) {
 	}
 	const Vector3 feet = { transform_.translate.x, GetFeetY(), transform_.translate.z };
 	Vector3 limited = delta;
-	limited.y = std::min(limited.y, std::max(playAreaTop_ - feet.y, 0.0f));
-	const Vector3 moved = VecSub(stage_->MoveBody(feet, limited, bodyRadius_, bodyHeight_, stepHeight_), feet);
+	limited.y = std::min(limited.y, std::max(stageBaseY_ + playAreaTop_ * stageScale_ - feet.y, 0.0f));
+	const Vector3 moved = VecSub(stage_->MoveBody(feet, limited, bodyRadius_, bodyHeight_, stepHeight_ * stageScale_), feet);
 	transform_.translate = VecAdd(transform_.translate, moved);
 
 	// 壁に当たった分だけ速度を落とす（押し戻しで加速はさせない）
@@ -389,7 +248,7 @@ void Player::MoveWithCollision(const Vector3& delta, float dt) {
 
 void Player::UpdateFloor(float fromFeetY) {
 	if (!stage_ || !stage_->IsReady()) { return; }
-	const StageFloor floor = stage_->FindFloor(transform_.translate.x, transform_.translate.z, fromFeetY + stepHeight_);
+	const StageFloor floor = stage_->FindFloor(transform_.translate.x, transform_.translate.z, fromFeetY + stepHeight_ * stageScale_);
 	if (floor.hit) {
 		groundY_ = floor.y;
 		isFloorWater_ = floor.isWater;
@@ -404,7 +263,7 @@ void Player::UpdateWaterContact(float dt) {
 
 	if (isTouching && !wasTouchingWater_) {
 		// 踏み込み・着水: 落ちた高さに応じて大きくする
-		onWaterContactCallback_(contactPos, velocity_, std::clamp(0.7f + landingSpeed_ * 0.07f, 0.7f, 1.6f));
+		onWaterContactCallback_(contactPos, velocity_, std::clamp(0.7f + landingSpeed_ / speedScale_ * 0.07f, 0.7f, 1.6f));
 		waterStepDistance_ = 0.0f;
 		waterIdleTime_ = 0.0f;
 	}
@@ -420,7 +279,7 @@ void Player::UpdateWaterContact(float dt) {
 			waterFootSide_ = -waterFootSide_;
 			waterStepDistance_ = 0.0f;
 			waterIdleTime_ = 0.0f;
-			onWaterContactCallback_(contactPos, velocity_, std::clamp(speed / 20.0f, 0.3f, 0.6f));
+			onWaterContactCallback_(contactPos, velocity_, std::clamp(speed / (20.0f * speedScale_), 0.3f, 0.6f));
 		}
 		else if (waterIdleTime_ >= 1.3f) {
 			waterIdleTime_ = 0.0f;
@@ -481,67 +340,164 @@ bool Player::FindBestTreeTarget(const std::vector<Vector3>& treeTargets, Vector3
 	for (const Vector3& tree : treeTargets) {
 		Vector3 toTree = VecSub(tree, transform_.translate);
 		float dist = VecLength(toTree);
-		if (dist < 2.0f || dist > grappleMaxRange_) { continue; }
+		if (dist < 2.0f * stageScale_ || dist > grappleMaxRange_ * stageScale_) { continue; }
 
 		Vector3 dirHoriz = VecNormalize({ toTree.x, 0.0f, toTree.z }, forward);
 		float align = dirHoriz.x * forward.x + dirHoriz.z * forward.z;
 		if (align < 0.35f) { continue; } // 前方コーン内の木を優先
 
-		if (stage_ && stage_->IsReady()) {
-			if (tree.y + 2.0f > playAreaTop_) { continue; } // 屋根の上の木には届かない
-			// 建物の向こう側や、足場の無いステージ外の木は選ばない
-			const Vector3 end = {
-				tree.x - dirHoriz.x * 0.6f,
-				std::max(tree.y + 2.0f, transform_.translate.y + 1.0f),
-				tree.z - dirHoriz.z * 0.6f
-			};
-			const Vector3 chest = { transform_.translate.x, GetFeetY() + bodyHeight_ * 0.7f, transform_.translate.z };
-			float t = 0.0f;
-			if (stage_->Raycast(chest, end, t) || !stage_->FindFloor(end.x, end.z, end.y).hit) { continue; }
-		}
-
-		float score = align * 100.0f - dist;
-		if (score > bestScore) {
+		float score = align * 100.0f - dist / stageScale_;
+		Vector3 point{};
+		if (score > bestScore && FindClingPoint(tree, dirHoriz, point)) {
 			bestScore = score;
-			outTarget = tree;
+			outTarget = point;
 			found = true;
 		}
 	}
 	return found;
 }
 
+bool Player::FindClingPoint(const Vector3& tree, const Vector3& direction, Vector3& outPoint) const {
+	constexpr float kHeights[] = { 2.0f, 2.6f, 3.2f, 4.0f, 5.0f };
+	constexpr float kTrunkRadius = 0.6f; // 幹の表面が見つからないときの、幹の中心からの距離
+	constexpr float kFootGap = 0.30f;    // 幹の表面から体の中心まで（体の大きさなので倍率を掛けない）
+	const float top = stageBaseY_ + playAreaTop_ * stageScale_;
+	const bool hasStage = stage_ && stage_->IsReady();
+	bool found = false;
+
+	for (const float height : kHeights) {
+		// 少し高い位置の幹に掴まる
+		const float y = std::max(tree.y + height * stageScale_, transform_.translate.y + stageScale_);
+		if (hasStage && y > top) { break; } // 屋根の上の木には届かない
+		Vector3 point = { tree.x - direction.x * kTrunkRadius * stageScale_, y, tree.z - direction.z * kTrunkRadius * stageScale_ };
+		if (trees_ && trees_->IsReady()) {
+			const float reach = 1.6f * stageScale_;
+			const Vector3 from = { tree.x - direction.x * reach, y + bodyHeight_ * 0.3f, tree.z - direction.z * reach };
+			float t = 0.0f;
+			if (trees_->Raycast(from, { tree.x, from.y, tree.z }, t)) {
+				const float distance = reach * (1.0f - t) + kFootGap;
+				point.x = tree.x - direction.x * distance;
+				point.z = tree.z - direction.z * distance;
+			}
+		}
+		if (!hasStage) {
+			outPoint = point;
+			return true;
+		}
+		// 建物の向こう側や、足場の無いステージ外の木は選ばない
+		const Vector3 chest = { transform_.translate.x, GetFeetY() + bodyHeight_ * 0.7f, transform_.translate.z };
+		float t = 0.0f;
+		if (stage_->Raycast(chest, { point.x, point.y + bodyHeight_ * 0.7f, point.z }, t) || !stage_->FindFloor(point.x, point.z, point.y).hit) { continue; }
+		if (IsGrapplePathClear(point)) {
+			outPoint = point;
+			return true;
+		}
+		if (!found) {
+			outPoint = point; // 体がかすめる物があっても、途中で乗り越えて届く
+			found = true;
+		}
+	}
+	return found;
+}
+
+bool Player::IsGrapplePathClear(const Vector3& end) const {
+	const Vector3 start = { transform_.translate.x, GetFeetY(), transform_.translate.z };
+	const Vector3 forward = VecNormalize({ end.x - start.x, 0.0f, end.z - start.z });
+	const Vector3 right = { forward.z * bodyRadius_, 0.0f, -forward.x * bodyRadius_ };
+	for (const float height : { stepHeight_ * stageScale_ + 0.05f, std::max(bodyHeight_, stepHeight_ * stageScale_ + 0.3f) }) {
+		for (const float side : { -1.0f, 1.0f }) {
+			const Vector3 offset = { right.x * side, height, right.z * side };
+			float t = 0.0f;
+			if (stage_->Raycast(VecAdd(start, offset), VecAdd(end, offset), t)) { return false; }
+		}
+	}
+	return true;
+}
+
 PlayerViewHint Player::GetViewHint() const {
 	if (state_ == PlayerAnimState::TreeClingIdle) {
 		return PlayerViewHint::TreeFirstPerson;
 	}
-	if (state_ == PlayerAnimState::Skill2_VineGrapple && grapplePhase_ == GrapplePhase::CameraDash) {
-		return PlayerViewHint::DashSide;
+	if (state_ == PlayerAnimState::Skill2_VineGrapple && grapplePhase_ != GrapplePhase::None) {
+		return (grapplePhase_ == GrapplePhase::CameraDash) ? PlayerViewHint::DashSide : PlayerViewHint::Grapple;
+	}
+	if (state_ == PlayerAnimState::Skill1_PlantSeeds) {
+		return PlayerViewHint::PlantSeeds;
 	}
 	return PlayerViewHint::ThirdPerson;
 }
 
-Vector3 Player::GetFacePosition() const {
-	const Matrix4x4 world = MakeAffineMatrix(transform_.scale, transform_.rotate, transform_.translate);
-	Vector3 local = { 0.0f, 0.85f, 0.0f }; // head ボーンが無い場合のおおよその顔の高さ
-	if (baseModel_) {
-		const auto& skeleton = baseModel_->skeleton;
-		auto it = skeleton.jointMap.find("head");
-		if (it != skeleton.jointMap.end() && static_cast<size_t>(it->second) < skeleton.joints.size()) {
-			// ボーン原点は首の付け根なので、ボーンのY軸方向へ少し上げて顔の中心にする
-			constexpr float kFaceUp = 0.12f;
-			const Matrix4x4& m = skeleton.joints[it->second].skeletonSpaceMatrix;
-			local = {
-				m.m[3][0] + m.m[1][0] * kFaceUp,
-				m.m[3][1] + m.m[1][1] * kFaceUp,
-				m.m[3][2] + m.m[1][2] * kFaceUp
-			};
+PlayerSkillPhase Player::GetSkillPhase() const {
+	switch (state_) {
+	case PlayerAnimState::Skill1_PlantSeeds: return PlayerSkillPhase::PlantSeeds;
+	case PlayerAnimState::TreeClingIdle:     return PlayerSkillPhase::Cling;
+	case PlayerAnimState::Skill2_VineGrapple:
+		switch (grapplePhase_) {
+		case GrapplePhase::ExtendVine: return PlayerSkillPhase::ExtendVine;
+		case GrapplePhase::PullToTree: return PlayerSkillPhase::PullToTree;
+		case GrapplePhase::CameraDash: return IsDashing() ? PlayerSkillPhase::Dash : PlayerSkillPhase::DashFall;
+		default: break;
 		}
+		break;
+	default: break;
 	}
-	return {
-		local.x * world.m[0][0] + local.y * world.m[1][0] + local.z * world.m[2][0] + world.m[3][0],
-		local.x * world.m[0][1] + local.y * world.m[1][1] + local.z * world.m[2][1] + world.m[3][1],
-		local.x * world.m[0][2] + local.y * world.m[1][2] + local.z * world.m[2][2] + world.m[3][2]
-	};
+	return PlayerSkillPhase::None;
+}
+
+bool Player::IsInSkillScene() const {
+	const PlayerSkillPhase phase = GetSkillPhase();
+	return phase != PlayerSkillPhase::None && phase != PlayerSkillPhase::Cling;
+}
+
+float Player::GetSkillProgress() const {
+	switch (GetSkillPhase()) {
+	case PlayerSkillPhase::PlantSeeds: {
+		const auto& entry = clips_[static_cast<size_t>(PlayerAnimState::Skill1_PlantSeeds)];
+		return std::clamp(animTime_ / (entry.loaded ? std::max(entry.clip.duration, 0.05f) : 1.2f), 0.0f, 1.0f);
+	}
+	case PlayerSkillPhase::ExtendVine:
+		return std::clamp(grapplePhaseTime_ / std::max(grappleExtendDuration_, 0.05f), 0.0f, 1.0f);
+	case PlayerSkillPhase::PullToTree: {
+		const float total = std::max(VecLength(VecSub(grappleTargetPos_, grappleStartPos_)), 0.1f);
+		return std::clamp(1.0f - VecLength(VecSub(grappleTargetPos_, transform_.translate)) / total, 0.0f, 1.0f);
+	}
+	case PlayerSkillPhase::Dash:
+		return std::clamp(grapplePhaseTime_ / std::max(dashDurationNow_, 0.05f), 0.0f, 1.0f);
+	default:
+		return 0.0f;
+	}
+}
+
+void Player::SetDashTarget(const Vector3* target) {
+	hasDashTarget_ = (target != nullptr);
+	if (target) { dashTarget_ = *target; }
+}
+
+Vector3 Player::GetFacePosition() const {
+	int32_t head = -1;
+	if (baseModel_) {
+		const auto it = baseModel_->skeleton.jointMap.find("head");
+		if (it != baseModel_->skeleton.jointMap.end()) { head = it->second; }
+	}
+	// ボーン原点は首の付け根なので、ボーンのY軸方向へ少し上げて顔の中心にする
+	return JointToWorld(head, 0.12f);
+}
+
+Vector3 Player::GetVinePosition() const {
+	return JointToWorld(vineBoneIndex_, 0.0f);
+}
+
+Vector3 Player::JointToWorld(int32_t joint, float alongBone) const {
+	Vector3 local = { 0.0f, 0.85f, 0.0f }; // ボーンが無い場合のおおよその顔の高さ
+	if (baseModel_ && joint >= 0 && static_cast<size_t>(joint) < baseModel_->skeleton.joints.size()) {
+		const Matrix4x4& m = baseModel_->skeleton.joints[joint].skeletonSpaceMatrix;
+		local = {
+			m.m[3][0] + m.m[1][0] * alongBone,
+			m.m[3][1] + m.m[1][1] * alongBone,
+			m.m[3][2] + m.m[1][2] * alongBone
+		};
+	}
+	return ::Transform(local, MakeAffineMatrix(transform_.scale, transform_.rotate, transform_.translate));
 }
 
 float Player::GetTreeOutwardYaw() const {
@@ -550,6 +506,15 @@ float Player::GetTreeOutwardYaw() const {
 
 void Player::StartCameraDash() {
 	dashDir_ = VecNormalize(cameraForward_, { std::sin(facingYaw_), 0.0f, std::cos(facingYaw_) });
+	dashDurationNow_ = dashDuration_ * speedScale_;
+	if (hasDashTarget_) {
+		// 狙いが定まっていれば、目からではなく体の中心から部位へ真っすぐ飛び、届くまで直進する
+		const Vector3 body = VecAdd(transform_.translate, { 0.0f, bodyHeight_ * 0.5f, 0.0f });
+		const Vector3 toTarget = VecSub(dashTarget_, body);
+		dashDir_ = VecNormalize(toTarget, dashDir_);
+		const float needed = VecLength(toTarget) / (dashSpeed_ * speedScale_) + dashRampTime_;
+		dashDurationNow_ = std::clamp(needed, dashDurationNow_, dashDuration_ * speedScale_ * kDashStretch);
+	}
 	facingYaw_ = std::atan2(dashDir_.x, dashDir_.z);
 	grapplePhase_ = GrapplePhase::CameraDash;
 	grapplePhaseTime_ = 0.0f;
@@ -561,16 +526,17 @@ void Player::StartCameraDash() {
 
 void Player::UpdateCameraDash(float dt) {
 	const float prevFeetY = GetFeetY();
-	const bool isThrusting = (grapplePhaseTime_ < dashDuration_);
+	const float maxGroundSpeed = moveSpeed_ * speedScale_;
+	const bool isThrusting = (grapplePhaseTime_ < dashDurationNow_);
 	if (isThrusting) {
 		const float ramp = SmoothStep01(grapplePhaseTime_ / std::max(dashRampTime_, 0.01f));
-		velocity_ = VecMul(dashDir_, dashSpeed_ * ramp);
+		velocity_ = VecMul(dashDir_, dashSpeed_ * speedScale_ * ramp);
 	}
 	else {
 		// 直進後は通常の移動速度まで減速しながら落下する
 		const float horizSpeed = std::sqrt(velocity_.x * velocity_.x + velocity_.z * velocity_.z);
-		if (horizSpeed > moveSpeed_) {
-			const float scale = LerpFloat(horizSpeed, moveSpeed_, 1.0f - std::exp(-3.0f * dt)) / horizSpeed;
+		if (horizSpeed > maxGroundSpeed) {
+			const float scale = LerpFloat(horizSpeed, maxGroundSpeed, 1.0f - std::exp(-3.0f * dt)) / horizSpeed;
 			velocity_.x *= scale;
 			velocity_.z *= scale;
 		}
@@ -584,7 +550,7 @@ void Player::UpdateCameraDash(float dt) {
 	if (isThrusting && expected > 2.0f) {
 		const float actual = std::sqrt(velocity_.x * velocity_.x + velocity_.z * velocity_.z);
 		if (actual < expected * 0.35f) {
-			grapplePhaseTime_ = dashDuration_; // 壁に正面から当たったら直進をやめて落下する
+			grapplePhaseTime_ = dashDurationNow_; // 壁に正面から当たったら直進をやめて落下する
 		}
 	}
 	UpdateFloor(std::max(prevFeetY, GetFeetY()));
@@ -595,9 +561,9 @@ void Player::UpdateCameraDash(float dt) {
 		// 地面すれすれの水平突進は、直進が終わるまで着地扱いにしない
 		if (!isThrusting || dashDir_.y < -0.1f) {
 			const float horizSpeed = std::sqrt(velocity_.x * velocity_.x + velocity_.z * velocity_.z);
-			if (horizSpeed > moveSpeed_) {
-				velocity_.x *= moveSpeed_ / horizSpeed;
-				velocity_.z *= moveSpeed_ / horizSpeed;
+			if (horizSpeed > maxGroundSpeed) {
+				velocity_.x *= maxGroundSpeed / horizSpeed;
+				velocity_.z *= maxGroundSpeed / horizSpeed;
 			}
 			velocity_.y = 0.0f;
 			isGrounded_ = true;
@@ -635,8 +601,6 @@ void Player::TriggerSkill2VineGrapple(const std::vector<Vector3>& treeTargets) {
 	}
 	grappleStartPos_ = transform_.translate;
 	grappleTargetPos_ = target;
-	// 少し高い位置の幹に掴まるよう調整
-	grappleTargetPos_.y = std::max(grappleTargetPos_.y + 2.0f, transform_.translate.y + 1.0f);
 	grappleBlockedTime_ = 0.0f;
 
 	Vector3 diff = VecSub(grappleTargetPos_, grappleStartPos_);
@@ -681,7 +645,37 @@ void Player::TriggerDefeat() {
 	TransitionTo(PlayerAnimState::Defeat, 0.20f, true);
 }
 
+bool Player::TakeDamage(float damage, const Vector3& knockbackVelocity) {
+	if (IsInvincible()) { return false; }
+	constexpr float kInvincibleDuration = 1.2f;
+	hp_ = std::max(hp_ - damage, 0.0f);
+	invincibleTime_ = kInvincibleDuration;
+	hitFlash_ = 1.0f;
+	if (IsDefeated()) {
+		isGrounded_ = false; // 木の上や空中で倒れたら地面まで落ちる
+		TriggerDefeat();
+		return true;
+	}
+	BounceBack(knockbackVelocity);
+	return true;
+}
+
+void Player::BounceBack(const Vector3& velocity) {
+	grapplePhase_ = GrapplePhase::None;
+	currentVineLengthScale_ = 1.0f;
+	velocity_ = velocity;
+	isGrounded_ = false;
+	TransitionTo(PlayerAnimState::Jump, 0.10f, true);
+}
+
+void Player::Push(const Vector3& delta) {
+	MoveWithCollision(delta, 0.0f);
+	UpdateFloor(GetFeetY());
+}
+
 void Player::ResetToIdle() {
+	hp_ = kMaxHp;
+	invincibleTime_ = 0.0f;
 	grapplePhase_ = GrapplePhase::None;
 	currentVineLengthScale_ = 1.0f;
 	velocity_ = { 0.0f, 0.0f, 0.0f };
@@ -706,11 +700,22 @@ void Player::Update(
 	const float dt = std::clamp(deltaTime, 0.0f, 0.05f);
 	stateTime_ += dt;
 	floatPhase_ += dt * floatBobFrequency_;
+	invincibleTime_ = std::max(invincibleTime_ - dt, 0.0f);
+	protectTime_ = std::max(protectTime_ - dt, 0.0f);
+	hitFlash_ *= std::exp(-6.0f * dt);
+	// 無敵の間は点滅させる
+	const float blink = (invincibleTime_ > 0.0f) ? 0.22f * (0.5f + 0.5f * std::sin(stateTime_ * 32.0f)) : 0.0f;
+	for (auto& inst : baseModel_->instances) {
+		if (inst.materialData) { inst.materialData->flash = std::max(hitFlash_, blink); }
+	}
 
 	// 入力がある場合のみ（Camera＝Player追従モード時のみ）操作を反映
 	if (input) {
 		if (input->TriggerKey(DIK_R)) {
 			ResetToIdle();
+		}
+		else if (IsDefeated()) {
+			// 倒れている間は R での復帰だけ受け付ける
 		}
 		else if (input->TriggerKey(DIK_1)) {
 			TriggerSkill1PlantSeeds();
@@ -798,7 +803,7 @@ void Player::HandleInputAndMovement(
 			0.0f,
 			moveInput.z * cosY - moveInput.x * sinY
 		};
-		targetVelXZ = VecMul(worldDir, moveSpeed_);
+		targetVelXZ = VecMul(worldDir, moveSpeed_ * speedScale_);
 
 		float targetYaw = std::atan2(worldDir.x, worldDir.z);
 		float prevYaw = facingYaw_;
@@ -821,13 +826,13 @@ void Player::HandleInputAndMovement(
 
 	// 移動中の前傾（精霊が空中を滑るような前傾）
 	float horizSpeed = std::sqrt(velocity_.x * velocity_.x + velocity_.z * velocity_.z);
-	float targetPitch = (horizSpeed / std::max(moveSpeed_, 0.1f)) * 0.16f;
+	float targetPitch = (horizSpeed / std::max(moveSpeed_ * speedScale_, 0.1f)) * 0.16f;
 	currentPitch_ = LerpFloat(currentPitch_, targetPitch, std::min(1.0f, dt * 8.0f));
 
 	// ジャンプ開始（高さはアニメに無いのでコード側で速度付与）
 	if (jumpTriggered && isGrounded_) {
 		isGrounded_ = false;
-		velocity_.y = jumpVelocity_;
+		velocity_.y = jumpVelocity_ * speedScale_;
 		TransitionTo(PlayerAnimState::Jump, 0.10f, true);
 		return;
 	}
@@ -892,10 +897,10 @@ void Player::UpdateSkill2(float dt) {
 		float dist = VecLength(toTarget);
 		float totalDist = std::max(VecLength(VecSub(grappleTargetPos_, grappleStartPos_)), 0.1f);
 
-		float step = grapplePullSpeed_ * dt;
-		if (dist <= step + 0.6f) {
+		float step = grapplePullSpeed_ * speedScale_ * dt;
+		if (dist <= step + 0.3f) {
 			// 木に到達 → TreeClingIdle へスムーズ移行（位置合わせは UpdateTreeCling の補間に任せる）
-			treeClingAnchorPos_ = VecAdd(grappleTargetPos_, VecMul(treeClingNormal_, 0.6f));
+			treeClingAnchorPos_ = grappleTargetPos_;
 			grapplePhase_ = GrapplePhase::None;
 			currentVineLengthScale_ = 1.0f;
 			TransitionTo(PlayerAnimState::TreeClingIdle, 0.16f, true);
@@ -906,9 +911,16 @@ void Player::UpdateSkill2(float dt) {
 		MoveWithCollision(VecMul(dir, step), dt);
 		UpdateFloor(GetFeetY());
 		const float newDist = VecLength(VecSub(grappleTargetPos_, transform_.translate));
-		grappleBlockedTime_ = (dist - newDist < step * 0.3f) ? grappleBlockedTime_ + dt : 0.0f;
-		if (grappleBlockedTime_ > 0.12f) {
-			CancelGrapple(); // 建物に引っかかったら諦めて落下する
+		if (dist - newDist < step * 0.3f) {
+			// 柵などに引っかかったら、上へ回って乗り越える
+			grappleBlockedTime_ += dt;
+			MoveWithCollision({ 0.0f, step, 0.0f }, 0.0f);
+		}
+		else {
+			grappleBlockedTime_ = std::max(grappleBlockedTime_ - dt * 0.5f, 0.0f);
+		}
+		if (grappleBlockedTime_ > 0.35f) {
+			CancelGrapple(); // 乗り越えられなければ諦めて落下する
 			return;
 		}
 
@@ -943,7 +955,7 @@ void Player::UpdateTreeCling(float dt, Input* input, float cameraYaw) {
 	// Space で木を蹴ってジャンプ離脱
 	if (input->TriggerKey(DIK_SPACE)) {
 		isGrounded_ = false;
-		velocity_ = VecAdd(VecMul(treeClingNormal_, moveSpeed_ * 0.85f), { 0.0f, jumpVelocity_ * 0.9f, 0.0f });
+		velocity_ = VecMul(VecAdd(VecMul(treeClingNormal_, moveSpeed_ * 0.85f), { 0.0f, jumpVelocity_ * 0.9f, 0.0f }), speedScale_);
 		facingYaw_ = std::atan2(treeClingNormal_.x, treeClingNormal_.z);
 		TransitionTo(PlayerAnimState::Jump, 0.14f, true);
 		return;
@@ -952,7 +964,7 @@ void Player::UpdateTreeCling(float dt, Input* input, float cameraYaw) {
 	// WASD を押し直したら木から離れる（押しっぱなしで到達した瞬間に離れないよう Trigger で判定）
 	if (input->TriggerKey(DIK_W) || input->TriggerKey(DIK_S) || input->TriggerKey(DIK_A) || input->TriggerKey(DIK_D)) {
 		isGrounded_ = (transform_.translate.y <= groundY_ + 0.05f);
-		velocity_ = VecMul(treeClingNormal_, moveSpeed_ * 0.45f);
+		velocity_ = VecMul(treeClingNormal_, moveSpeed_ * speedScale_ * 0.45f);
 		facingYaw_ = cameraYaw;
 		TransitionTo(isGrounded_ ? PlayerAnimState::MoveFloat : PlayerAnimState::Jump, 0.18f);
 	}
@@ -978,7 +990,7 @@ void Player::UpdatePhysicsAndTransform(float dt) {
 	if (isGrounded_) {
 		const float prevGroundY = groundY_;
 		UpdateFloor(groundY_);
-		if (prevGroundY - groundY_ > stepHeight_ + 0.05f) {
+		if (prevGroundY - groundY_ > stepHeight_ * stageScale_ + 0.05f) {
 			// 段差より大きく床が下がった: 踏み外して落下
 			isGrounded_ = false;
 			velocity_.y = 0.0f;
@@ -1023,25 +1035,9 @@ void Player::EvaluateClipPose(
 	std::vector<QuaternionTransform>& outPose) const
 {
 	if (!baseModel_) { return; }
-	const auto& joints = baseModel_->skeleton.joints;
-	outPose.resize(joints.size());
-
 	const auto& entry = clips_[static_cast<size_t>(state)];
-	const AnimClipEntry* activeEntry = entry.loaded ? &entry : &clips_[static_cast<size_t>(PlayerAnimState::Idle)];
-
-	for (size_t i = 0; i < joints.size(); ++i) {
-		QuaternionTransform qt = joints[i].transform;
-		if (activeEntry && activeEntry->loaded) {
-			auto it = activeEntry->clip.nodeAnimations.find(joints[i].name);
-			if (it != activeEntry->clip.nodeAnimations.end()) {
-				const NodeAnimation& na = it->second;
-				qt.translate = EvaluateVectorCurve(na.translate, time, qt.translate);
-				qt.rotate = EvaluateQuatCurve(na.rotate, time, qt.rotate);
-				qt.scale = EvaluateVectorCurve(na.scale, time, qt.scale);
-			}
-		}
-		outPose[i] = qt;
-	}
+	const auto& activeEntry = entry.loaded ? entry : clips_[static_cast<size_t>(PlayerAnimState::Idle)];
+	SkeletonPose::Evaluate(baseModel_->skeleton, activeEntry.loaded ? &activeEntry.clip : nullptr, time, outPose);
 }
 
 void Player::ApplyProceduralBoneOverrides(std::vector<QuaternionTransform>& pose) const {
@@ -1083,12 +1079,7 @@ void Player::UpdateSkeletonBlend(float dt) {
 		float rawT = std::clamp(blendElapsed_ / std::max(blendDuration_, 0.01f), 0.0f, 1.0f);
 		float smoothT = SmoothStep01(rawT);
 
-		currentPose_.resize(targetPose_.size());
-		for (size_t i = 0; i < targetPose_.size(); ++i) {
-			currentPose_[i].translate = VecLerp(prevBlendPose_[i].translate, targetPose_[i].translate, smoothT);
-			currentPose_[i].rotate = QuatSlerp(prevBlendPose_[i].rotate, targetPose_[i].rotate, smoothT);
-			currentPose_[i].scale = VecLerp(prevBlendPose_[i].scale, targetPose_[i].scale, smoothT);
-		}
+		SkeletonPose::Blend(prevBlendPose_, targetPose_, smoothT, currentPose_);
 
 		if (rawT >= 1.0f) {
 			isBlending_ = false;
@@ -1101,43 +1092,7 @@ void Player::UpdateSkeletonBlend(float dt) {
 	// プロシージャル制御（Skill2の枝長さなど）を上書きしてGPUバッファへ転送
 	std::vector<QuaternionTransform> finalPose = currentPose_;
 	ApplyProceduralBoneOverrides(finalPose);
-	UploadPoseToSkinningBuffer(finalPose);
-}
-
-void Player::UploadPoseToSkinningBuffer(const std::vector<QuaternionTransform>& pose) {
-	if (!baseModel_ || !baseModel_->skinningData) { return; }
-
-	auto& joints = baseModel_->skeleton.joints;
-	const size_t count = std::min({ joints.size(), pose.size(), static_cast<size_t>(kMaxBones) });
-
-	// 1. ローカル行列 → スケルトン空間行列を親子順に計算
-	for (size_t i = 0; i < count; ++i) {
-		joints[i].localMatrix = MakeMatrixFromQuaternionTransform(pose[i]);
-		if (joints[i].parent.has_value()) {
-			const int32_t parentIdx = joints[i].parent.value();
-			if (parentIdx >= 0 && static_cast<size_t>(parentIdx) < count) {
-				joints[i].skeletonSpaceMatrix = Multiply(joints[i].localMatrix, joints[parentIdx].skeletonSpaceMatrix);
-			}
-			else {
-				joints[i].skeletonSpaceMatrix = joints[i].localMatrix;
-			}
-		}
-		else {
-			joints[i].skeletonSpaceMatrix = joints[i].localMatrix;
-		}
-	}
-
-	// 2. SkinningBuffer (GPU定数バッファ) に書き込み
-	SkinningBuffer* sd = baseModel_->skinningData;
-	sd->useSkinning = 1u;
-	for (size_t i = 0; i < count; ++i) {
-		const Matrix4x4 invBind = IsZeroMatrix(joints[i].inverseBindPoseMatrix)
-			? MakeIdentity4x4()
-			: joints[i].inverseBindPoseMatrix;
-		const Matrix4x4 skinMat = Multiply(invBind, joints[i].skeletonSpaceMatrix);
-		sd->bones[i].skeletonSpaceMatrix = skinMat;
-		sd->bones[i].skeletonSpaceInverseTransposeMatrix = MakeInverseTranspose3x3(skinMat);
-	}
+	SkeletonPose::Apply(*baseModel_, finalPose);
 }
 
 void Player::Draw(
@@ -1156,6 +1111,7 @@ void Player::DrawImGui() {
 		GetStateName(),
 		isGrounded_ ? "Yes" : "No",
 		isBlending_ ? "Yes" : "No");
+	ImGui::SliderFloat("HP", &hp_, 0.0f, kMaxHp, "%.0f");
 	ImGui::Separator();
 
 	if (ImGui::CollapsingHeader("Transform", ImGuiTreeNodeFlags_DefaultOpen)) {
@@ -1184,6 +1140,7 @@ void Player::DrawImGui() {
 	}
 
 	if (ImGui::CollapsingHeader("Movement & Float Tuning")) {
+		ImGui::TextDisabled("Palace scale x%.2f (length), x%.2f (speed) applied to values below", stageScale_, speedScale_);
 		ImGui::DragFloat("Move Speed", &moveSpeed_, 0.2f, 1.0f, 40.0f);
 		ImGui::DragFloat("Jump Velocity", &jumpVelocity_, 0.2f, 1.0f, 40.0f);
 		ImGui::DragFloat("Gravity", &gravity_, 0.5f, 1.0f, 80.0f);

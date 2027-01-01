@@ -2,6 +2,7 @@
 #include "Engine/Base/Common.h"
 #include "FoliageGrowController.h"
 #include "StageCollision.h"
+#include <cmath>
 #include <memory>
 #include <string>
 #include <vector>
@@ -19,6 +20,17 @@ public:
 	std::vector<Vector3> CollectTreeTargets() const;
 
 	const StageCollision& GetCollision() const { return collision_; }
+	const StageCollision& GetTreeCollision() const { return treeCollision_; }
+
+	// 宮殿の縮尺が既定の何倍か。プレイヤーとボスの判定・距離・速さをこれに合わせる
+	static constexpr float kBaseScale = 0.05f;
+	float GetSizeRatio() const { return std::abs(transform_.scale.x) / kBaseScale; }
+	// 当たり判定を作り直した回数。変わったら、上に乗っている物の位置を合わせ直す
+	uint32_t GetPlacementVersion() const { return placementVersion_; }
+	// 前回の配置での位置を、今の配置の同じ場所へ移す
+	Vector3 CarryToNewPlacement(const Vector3& position) const;
+	// 待たずに今の配置で当たり判定を作る（読み込み直後など）
+	void RebuildCollision();
 
 	// カメラを遮る物（建物と、育った木の幹・枝）に最初に当たる位置の割合(0〜1)を返す
 	bool RaycastCameraObstacle(const Vector3& from, const Vector3& to, float& outT) const;
@@ -39,7 +51,6 @@ public:
 	void DrawFoliageInspectorImGui();
 
 private:
-	void RebuildCollision();
 	bool AreTreesGrown() const;
 	void InvalidateShadowIfChanged();
 
@@ -63,5 +74,7 @@ private:
 	StageCollision treeCollision_; // 幹と枝（カメラ用）
 	struct Transform collisionTransform_{}; // 当たり判定を作ったときの配置
 	struct Transform previousTransform_{};
+	Matrix4x4 placementChange_ = MakeIdentity4x4(); // 前の配置から今の配置への変換
+	uint32_t placementVersion_ = 0;
 	std::vector<float> shadowState_; // 影の形を決める値。変わったら影を描き直す
 };
